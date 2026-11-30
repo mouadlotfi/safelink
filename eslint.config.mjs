@@ -1,3 +1,10 @@
 import config from "eslint-config-next/core-web-vitals";
 
-export default config;
+const eslintConfig = [
+  {
+    ignores: ["mobile/**"],
+  },
+  ...config,
+];
+
+export default eslintConfig;
