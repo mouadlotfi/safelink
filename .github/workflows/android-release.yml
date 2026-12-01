@@ -258,7 +258,7 @@ jobs:
         working-directory: mobile/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon || (echo "::warning::Gradle build failed (likely transient Maven 429); retrying in 15s..." && sleep 15 && ./gradlew assembleRelease --no-daemon)
           cp app/build/outputs/apk/release/app-release.apk "../safelink-${{ steps.mode.outputs.version }}-arm64-v8a.apk"
 
       - name: Build debug APK
