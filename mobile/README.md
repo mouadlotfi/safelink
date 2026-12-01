@@ -44,7 +44,7 @@ Run the **Android APK Release** workflow manually from the GitHub **Actions** ta
 
 ## Obtainium Auto-Update Setup (Sideloading)
 
-The `.github/workflows/android-release.yml` workflow publishes a single universal APK (`safelink-vX.Y.Z-universal.apk`) to GitHub Releases whenever you push a semantic version tag (`v1.0.0`, `v1.0.1`, ...). It automatically syncs `expo.version` and `expo.android.versionCode` from the tag and verifies the APK signature before publishing.
+The `.github/workflows/android-release.yml` workflow publishes a single `arm64-v8a` APK (`safelink-vX.Y.Z-arm64-v8a.apk`) to GitHub Releases whenever you push a semantic version tag (`v1.0.0`, `v1.0.1`, ...). It automatically syncs `expo.version` and `expo.android.versionCode` from the tag and verifies the APK signature before publishing.
 
 ### One-Time Signing Keystore Setup
 
@@ -91,7 +91,7 @@ git push origin v1.0.0
 
 1. Open **Obtainium** on Android → **Add App**.
 2. Enter `https://github.com/mouadlotfi/safelink`.
-3. Obtainium automatically detects GitHub Releases and the single `safelink-v*-universal.apk` asset.
+3. Obtainium automatically detects GitHub Releases and the single `safelink-v*-arm64-v8a.apk` asset.
 
 ---
 

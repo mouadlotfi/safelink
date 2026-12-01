@@ -100,7 +100,7 @@ jobs:
         run: bun test
 
   build-apk:
-    name: Build universal Android APK
+    name: Build Android APK (arm64-v8a)
     needs: [verify-mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -135,7 +135,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/app.json', 'mobile/plugins/**') }}
           restore-keys: |
             ${{ runner.os }}-gradle-
 
@@ -158,8 +158,7 @@ jobs:
               echo "::error::Missing KEYSTORE_BASE64 secret. Generate a keystore and configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEYSTORE_ALIAS, and KEYSTORE_KEY_PASSWORD in repository secrets (see mobile/README.md)."
               exit 1
             else
-              echo "::warning::Missing KEYSTORE_BASE64 secret; falling back to debug build."
-              MODE="debug"
+              echo "::warning::Missing KEYSTORE_BASE64 secret; building release APK signed with debug.keystore."
             fi
           fi
 
@@ -172,6 +171,7 @@ jobs:
 
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "has_keystore=$HAS_KEYSTORE" >> "$GITHUB_OUTPUT"
 
       - name: Sync version and versionCode into app.json
         env:
@@ -204,7 +204,7 @@ jobs:
         run: npx expo prebuild --platform android --clean
 
       - name: Configure release signing keystore
-        if: steps.mode.outputs.mode == 'release'
+        if: steps.mode.outputs.mode == 'release' && steps.mode.outputs.has_keystore == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -259,7 +259,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk "../safelink-${{ steps.mode.outputs.version }}-universal.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../safelink-${{ steps.mode.outputs.version }}-arm64-v8a.apk"
 
       - name: Build debug APK
         if: steps.mode.outputs.mode == 'debug'
@@ -294,8 +294,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.mode == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: mobile/safelink-${{ steps.mode.outputs.version }}-universal.apk
+          files: mobile/safelink-${{ steps.mode.outputs.version }}-arm64-v8a.apk
           generate_release_notes: true
+
+      - name: Prune stale debug asset from dev pre-release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mode.outputs.mode == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete-asset dev safelink-dev-debug.apk --yes 2>/dev/null || true
 
       - name: Publish rolling dev pre-release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
