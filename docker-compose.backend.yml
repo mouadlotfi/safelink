@@ -1,0 +1,13 @@
+# Backend-only compose (prebuilt GHCR image), for the frontend's Settings backend.
+# Run with: docker compose -f docker-compose.backend.yml up -d
+services:
+  backend:
+    image: ${BACKEND_IMAGE:-ghcr.io/mouadlotfi/safelink-backend}:${APP_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - safelink_data:/app/data
+
+volumes:
+  safelink_data:
