@@ -89,12 +89,19 @@ def test_youtube_watch_preserves_video_playlist_and_timestamp():
     )
 
 
-def test_youtube_shorts():
-    assert_result(
-        build_url("www.youtube.com", "/shorts/video_id_for_test"),
-        "https://invidious.tiekoetter.com/watch?v=video_id_for_test",
-        "YouTube",
-    )
+def test_youtube_video_paths():
+    for path in (
+        "/shorts/video_id_for_test",
+        "/live/video_id_for_test",
+        "/embed/video_id_for_test",
+        "/v/video_id_for_test",
+        "/e/video_id_for_test",
+    ):
+        assert_result(
+            build_url("www.youtube.com", path),
+            "https://invidious.tiekoetter.com/watch?v=video_id_for_test",
+            "YouTube",
+        )
 
 
 def test_youtube_short_url():
@@ -113,10 +120,42 @@ def test_youtube_nocookie_hostname():
     )
 
 
-def test_youtube_playlist_without_video_does_not_match():
-    assert (
-        resolve_custom_frontend(build_url("www.youtube.com", "/playlist", {"list": "PL123"}))
-        is None
+def test_youtube_video_paths_preserve_timestamp():
+    assert_result(
+        build_url("www.youtube.com", "/embed/video_id_for_test", {"start": "30"}),
+        "https://invidious.tiekoetter.com/watch?v=video_id_for_test&t=30",
+        "YouTube",
+    )
+
+
+def test_youtube_channel_paths():
+    for path in (
+        "/@somechannel",
+        "/channel/UC123",
+        "/c/somechannel",
+        "/user/somechannel",
+        "/@somechannel/videos",
+    ):
+        assert_result(
+            build_url("www.youtube.com", path),
+            f"https://invidious.tiekoetter.com{path}",
+            "YouTube",
+        )
+
+
+def test_youtube_search():
+    assert_result(
+        build_url("www.youtube.com", "/results", {"search_query": "lofi"}),
+        "https://invidious.tiekoetter.com/search?q=lofi",
+        "YouTube",
+    )
+
+
+def test_youtube_playlist():
+    assert_result(
+        build_url("www.youtube.com", "/playlist", {"list": "PL123", "index": "2"}),
+        "https://invidious.tiekoetter.com/playlist?list=PL123&index=2",
+        "YouTube",
     )
 
 

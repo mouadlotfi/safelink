@@ -325,6 +325,14 @@ async def resolve_validated_alternative_frontend(
             is_custom_override=True,
         )
 
+    if any(
+        hostname == candidate or hostname.endswith(f".{candidate}")
+        for candidate in SERVICE_HOSTNAMES["invidious"]
+    ):
+        # YouTube is custom-only; never send an unhandled path to the random
+        # Invidious/Piped pool.
+        return None
+
     if dataset is None:
         dataset = await fetch_alternative_dataset()
 

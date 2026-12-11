@@ -754,13 +754,26 @@ p {
   }
 }
 
-/* iOS Safari zooms when a focused field is under 16px. Raise only on
-   coarse pointers so the desktop design keeps its 13px inputs. */
+/* Keep mobile output text aligned with the 13px placeholder. */
 @media (pointer: coarse) {
-  input,
-  textarea,
-  select,
-  .input {
-    font-size: 16px;
+  .code-block {
+    font-size: 13px;
+  }
+}
+
+/* iOS Safari zooms when a focused field is under 16px. Keep the guard on
+   iOS touch devices only; Android and desktop keep the 13px design. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select,
+    .input {
+      font-size: 16px;
+    }
+
+    .input::placeholder {
+      font-size: 13px;
+    }
   }
 }

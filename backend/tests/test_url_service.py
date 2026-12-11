@@ -113,6 +113,18 @@ async def test_tiktok_returns_no_alternative_frontend():
 
 
 @pytest.mark.asyncio
+async def test_youtube_clip_skips_random_fallback(monkeypatch):
+    url = build_url("www.youtube.com", "/clip/UgkxExample")
+
+    async def unexpected_dataset(*args, **kwargs):
+        raise AssertionError("YouTube clips must not use the random fallback")
+
+    monkeypatch.setattr(alternative_frontends, "fetch_alternative_dataset", unexpected_dataset)
+
+    assert await alternative_frontends.resolve_validated_alternative_frontend(url) is None
+
+
+@pytest.mark.asyncio
 async def test_cleaned_url_degrades_when_expansion_fails(monkeypatch):
     url = build_url("vt.tiktok.com", "/opaque_share_id")
 

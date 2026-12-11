@@ -73,15 +73,39 @@ def _handle_youtube(parsed: ParseResult) -> str | None:
 
         return f"{base_url}/watch?{urlencode(new_params)}"
 
-    shorts_match = re.match(r"^/shorts/([A-Za-z0-9_-]+)", parsed.path)
-    if shorts_match:
-        return f"{base_url}/watch?v={shorts_match.group(1)}"
+    video_path_match = re.match(r"^/(?:shorts|live|embed|v|e)/([A-Za-z0-9_-]+)", parsed.path)
+    if video_path_match:
+        new_params = {"v": video_path_match.group(1)}
+        timestamp_list = params.get("t") or params.get("start")
+        if timestamp_list:
+            new_params["t"] = timestamp_list[0]
+        return f"{base_url}/watch?{urlencode(new_params)}"
+
+    playlist_id_list = params.get("list")
+    if playlist_id_list:
+        new_params = {"list": playlist_id_list[0]}
+        index_list = params.get("index")
+        if index_list:
+            new_params["index"] = index_list[0]
+        return f"{base_url}/playlist?{urlencode(new_params)}"
+
+    if parsed.path.startswith(("/@", "/channel/", "/c/", "/user/")):
+        return _create_path_preserving_url(base_url, parsed)
+
+    if parsed.path == "/results":
+        query = params.get("search_query")
+        if query:
+            return f"{base_url}/search?{urlencode({'q': query[0]})}"
 
     hostname = _normalize_hostname(parsed.netloc)
     if hostname == "youtu.be":
         short_video_id = parsed.path.lstrip("/")
         if short_video_id:
-            return f"{base_url}/watch?v={short_video_id}"
+            new_params = {"v": short_video_id}
+            timestamp_list = params.get("t") or params.get("start")
+            if timestamp_list:
+                new_params["t"] = timestamp_list[0]
+            return f"{base_url}/watch?{urlencode(new_params)}"
 
     return None
 
