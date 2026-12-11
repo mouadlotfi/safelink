@@ -146,8 +146,9 @@ Unauthenticated requests are limited to 60 requests/minute; requests carrying a 
 ├── mobile/               # Expo Android client (see mobile/README.md)
 ├── clearurls-rules.json  # Bundled ClearURLs ruleset fallback
 ├── data.json             # Bundled LibRedirect instances dataset fallback
-├── docker-compose.yml    # Production compose (Coolify deployment with GHCR images)
+├── docker-compose.yml    # Production compose (prebuilt GHCR images)
 ├── docker-compose.dev.yml # Local dev compose (builds from source)
+├── docker-compose.backend.yml # Backend-only compose (GHCR image)
 └── AGENTS.md             # Repository guidelines and architectural reference
 ```
 
@@ -235,7 +236,7 @@ To test locally, use `http://localhost:3000/go/clean?url=%s` and `http://localho
 
 The built-in proxy exposes `GET` and `POST` at `/api/clean`, `/api/alt`, and `/api/stats`, with open CORS (`Access-Control-Allow-Origin: *`). For request and response examples, use the [interactive API docs](https://safelink.mouadlotfi.com/api-docs), or open [http://localhost:3000/api-docs](http://localhost:3000/api-docs) locally.
 
-A custom backend set in Settings receives in-app calls directly, so it must expose the same routes and response shapes.
+A custom backend set in Settings receives in-app calls directly, so it must expose the same routes and response shapes. To host only that backend, run `docker compose -f docker-compose.backend.yml up -d` and terminate TLS plus rate limiting in front of it.
 
 ---
 
@@ -271,7 +272,7 @@ uv run ruff format .  # Ruff formatter
 Work lands directly on `main`; larger features get a branch. `.github/workflows/ci.yml` does the rest:
 
 - On pull requests: backend tests (`pytest`, `ruff`), frontend checks (`vitest`, `eslint`, `tsc`), and a dry-run Docker build.
-- On pushes to `main`: the same tests, then CI builds multi-stage Docker images tagged with the commit SHA and pushes them to GHCR. It authenticates through Tailscale Workload Identity Federation and triggers a Coolify deployment.
+- On pushes to `main`: the same tests, then CI builds multi-stage Docker images tagged with the commit SHA and pushes them to GHCR. It authenticates through Tailscale Workload Identity Federation.
 
 ---
 

@@ -89,7 +89,7 @@ uv run ruff format .    # Run Ruff code formatter
 
 ### Docker
 ```bash
-# Production Compose (Coolify deployment via prebuilt GHCR images)
+# Production Compose (prebuilt GHCR images)
 docker compose up -d
 
 # Local Development Compose (builds from source)
@@ -130,7 +130,7 @@ docker compose -f docker-compose.dev.yml up --build
 | `components/url-processor.tsx` | Main user-facing cleaning interface (single/multi URL & freeform text modes) |
 | `lib/api-client.ts` | Browser-side API client with in-flight Promise deduplication |
 | `lib/url-service.ts` | Next.js server-side proxy client connecting to FastAPI backend |
-| `.github/workflows/ci.yml` | Unified CI/CD workflow running tests, building Docker images, and deploying to Coolify |
+| `.github/workflows/ci.yml` | Unified CI/CD workflow running tests, building Docker images, and publishing them to GHCR |
 
 ---
 
