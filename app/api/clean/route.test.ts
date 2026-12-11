@@ -59,7 +59,9 @@ describe("stats route", () => {
     const response = await OPTIONS();
 
     expect(response.status).toBe(204);
-    expect(response.headers.get("access-control-allow-headers")).toContain("X-API-Key");
+    expect(response.headers.get("access-control-allow-headers")?.toLowerCase()).toContain(
+      "x-api-key"
+    );
     expect(mocks.getStats).not.toHaveBeenCalled();
   });
 });
