@@ -80,3 +80,36 @@ def test_alt_frontend_youtube():
     assert data["service"] == "YouTube"
     assert "invidious" in data["alternative"]
 
+
+def long_url(length: int) -> str:
+    base = "https://example.test/"
+    return base + "a" * (length - len(base))
+
+def test_clean_url_strips_credentials():
+    url = "https://user:pass@example.test/path?utm_source=test#fragment"
+    response = client.get("/api/clean", params={"url": url})
+    assert response.status_code == 200
+    assert response.json()["cleaned"] == "https://example.test/path#fragment"
+
+def test_clean_url_post_accepts_4000_character_url():
+    url = long_url(4000)
+    response = client.post("/api/clean", json={"url": url})
+    assert response.status_code == 200
+    assert response.json()["cleaned"] == url
+
+def test_clean_url_post_rejects_8193_character_url():
+    url = long_url(8193)
+    response = client.post("/api/clean", json={"url": url})
+    assert response.status_code == 400
+    assert "maximum length" in response.json()["detail"]
+
+def test_alt_frontend_post_accepts_4000_character_url():
+    url = long_url(4000)
+    response = client.post("/api/alt", json={"url": url})
+    assert response.status_code == 200
+    assert response.json()["cleaned"] == url
+
+def test_clean_url_post_validates_via_backend_validator():
+    response = client.post("/api/clean", json={"url": "not-a-url"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid URL format"

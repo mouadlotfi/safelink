@@ -92,7 +92,7 @@ def _load_bundled_dataset() -> dict[str, Any] | None:
     ):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else None
+            return data if isinstance(data, dict) and data else None
         except (OSError, json.JSONDecodeError):
             continue
     return None
@@ -196,25 +196,41 @@ async def fetch_alternative_dataset(force_refresh: bool = False) -> dict[str, An
         ):
             return _cached_dataset.data
 
-        client = get_http_client()
+        dataset: dict[str, Any] | None = None
+        failure: Exception | None = None
         try:
+            client = get_http_client()
             response = await client.get(
                 REMOTE_DATASET_URL,
                 headers={"Accept": "application/json", "Cache-Control": "no-cache"},
                 timeout=8.0,
             )
             response.raise_for_status()
-            data = response.json()
+            payload = response.json()
+            if isinstance(payload, dict) and payload:
+                dataset = payload
+            else:
+                failure = ValueError("received malformed libredirect dataset")
         except (httpx.HTTPError, ValueError) as e:
-            if _cached_dataset:
-                logger.warning(f"Failed to fetch fresh dataset, using cached version: {e}")
-                return _cached_dataset.data
-            data = _load_bundled_dataset()
-            if data is None:
-                raise RuntimeError(f"Unable to fetch libredirect dataset: {e}") from e
+            failure = e
 
-    _cached_dataset = CacheEntry(data=data, timestamp=now)
-    return data
+        if dataset is not None:
+            _cached_dataset = CacheEntry(data=dataset, timestamp=time.time())
+            return dataset
+
+        logger.warning(f"Failed to refresh libredirect dataset, falling back: {failure}")
+
+        if _cached_dataset is not None:
+            # Reuse cached data without retrying the failing remote every request.
+            _cached_dataset = CacheEntry(data=_cached_dataset.data, timestamp=time.time())
+            return _cached_dataset.data
+
+        dataset = _load_bundled_dataset()
+        if dataset is None:
+            raise RuntimeError(f"Unable to load libredirect dataset: {failure}")
+
+        _cached_dataset = CacheEntry(data=dataset, timestamp=time.time())
+        return dataset
 
 
 def _is_valid_external_url(url_string: str) -> bool:

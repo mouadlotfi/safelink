@@ -3,11 +3,13 @@
 import { useState } from "react";
 import { IconCopy, IconCheck } from "@/components/icons";
 import { copyText } from "@/lib/clipboard";
+import { useToast } from "@/components/toast";
 
 const API_BASE = process.env.NEXT_PUBLIC_WEBSITE_URL || "http://localhost:3000";
 
 export default function ApiDocsPage() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { showToast } = useToast();
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -15,37 +17,42 @@ export default function ApiDocsPage() {
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      return;
+      showToast("Failed to copy to clipboard", "error");
     }
   };
 
   return (
     <div className="space-y-6">
       <header>
-        <div className="mb-3 flex items-center gap-2">
-          <div className="h-1.5 w-1.5 rounded-full bg-blue-500"></div>
-          <span className="text-sm font-medium text-slate-400">Safelink</span>
-        </div>
-        <h1 className="mb-2 text-4xl font-bold tracking-tight text-white sm:text-5xl">API</h1>
-        <p className="text-lg text-slate-400">Use Safelink programmatically</p>
+        <span className="kicker mb-3">Safelink</span>
+        <h1 className="page-title">API</h1>
+        <p className="subtitle">Use Safelink programmatically</p>
       </header>
 
       <section className="card p-6">
-        <h2 className="text-xl font-semibold text-white">Clean URLs</h2>
-        <p className="mt-3 text-sm text-slate-300">Remove tracking parameters from any URL.</p>
+        <h2 className="section-title">Clean URLs</h2>
+        <p className="mt-3 text-[13px] text-[var(--text-dim)]">Remove tracking parameters from any URL.</p>
 
         <div className="mt-4 space-y-4">
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">GET Request</h3>
+              <h3 className="meta-key">GET Request</h3>
               <button
                 onClick={() => handleCopy(`curl --get --data-urlencode "url=https://example.com/?utm_source=newsletter" "${API_BASE}/api/clean"`, "clean-get")}
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy GET clean cURL command"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "clean-get" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "clean-get" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "clean-get"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "clean-get" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "clean-get"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Clean GET cURL example">
 {`curl --get \
   --data-urlencode "url=https://example.com/?utm_source=newsletter" \
   "${API_BASE}/api/clean"`}
@@ -54,7 +61,7 @@ export default function ApiDocsPage() {
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">POST Request</h3>
+              <h3 className="meta-key">POST Request</h3>
               <button
                 onClick={() =>
                   handleCopy(
@@ -62,12 +69,20 @@ export default function ApiDocsPage() {
                     "clean-post"
                   )
                 }
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy POST clean cURL command"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "clean-post" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "clean-post" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "clean-post"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "clean-post" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "clean-post"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Clean POST cURL example">
 {`curl -X POST ${API_BASE}/api/clean \
   -H "Content-Type: application/json" \
   -d '{"url": "https://example.com/?utm_source=newsletter"}'`}
@@ -75,8 +90,8 @@ export default function ApiDocsPage() {
           </div>
 
           <div>
-            <h3 className="mb-2 text-sm font-semibold text-slate-200">Response</h3>
-            <pre className="code-block overflow-x-auto text-xs">
+            <h3 className="meta-key mb-2">Response</h3>
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Clean response example">
 {`{
   "original": "https://example.com/?utm_source=newsletter",
   "expanded": null,
@@ -89,23 +104,31 @@ export default function ApiDocsPage() {
       </section>
 
       <section className="card p-6">
-        <h2 className="text-xl font-semibold text-white">Find Alternative Frontends</h2>
-        <p className="mt-3 text-sm text-slate-300">
+        <h2 className="section-title">Find Alternative Frontends</h2>
+        <p className="mt-3 text-[13px] text-[var(--text-dim)]">
           Get privacy-friendly alternative frontends for popular services like YouTube, Twitter, and Reddit.
         </p>
 
         <div className="mt-4 space-y-4">
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">GET Request</h3>
+              <h3 className="meta-key">GET Request</h3>
               <button
                 onClick={() => handleCopy(`curl --get --data-urlencode "url=https://www.youtube.com/watch?v=dQw4w9WgXcQ" "${API_BASE}/api/alt"`, "alt-get")}
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy GET alt cURL command"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "alt-get" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "alt-get" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "alt-get"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "alt-get" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "alt-get"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Alternative frontend GET cURL example">
 {`curl --get \
   --data-urlencode "url=https://www.youtube.com/watch?v=dQw4w9WgXcQ" \
   "${API_BASE}/api/alt"`}
@@ -114,7 +137,7 @@ export default function ApiDocsPage() {
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">POST Request</h3>
+              <h3 className="meta-key">POST Request</h3>
               <button
                 onClick={() =>
                   handleCopy(
@@ -122,12 +145,20 @@ export default function ApiDocsPage() {
                     "alt-post"
                   )
                 }
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy POST alt cURL command"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "alt-post" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "alt-post" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "alt-post"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "alt-post" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "alt-post"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Alternative frontend POST cURL example">
 {`curl -X POST ${API_BASE}/api/alt \
   -H "Content-Type: application/json" \
   -d '{"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"}'`}
@@ -135,8 +166,8 @@ export default function ApiDocsPage() {
           </div>
 
           <div>
-            <h3 className="mb-2 text-sm font-semibold text-slate-200">Response (when found)</h3>
-            <pre className="code-block overflow-x-auto text-xs">
+            <h3 className="meta-key mb-2">Response (when found)</h3>
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Alternative frontend found response example">
 {`{
   "original": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
   "expanded": null,
@@ -146,15 +177,15 @@ export default function ApiDocsPage() {
   "isCustomFrontend": true
 }`}
             </pre>
-            <p className="mt-2 text-xs text-slate-400">
-              <code className="rounded bg-white/5 px-1.5 py-0.5">isCustomFrontend</code> is <code className="rounded bg-white/5 px-1.5 py-0.5">true</code>
+            <p className="mt-2 text-[11px] text-[var(--text-dim)]">
+              <code className="border border-[var(--border)] bg-[rgba(255,255,255,0.03)] px-1.5 py-0.5">isCustomFrontend</code> is <code className="border border-[var(--border)] bg-[rgba(255,255,255,0.03)] px-1.5 py-0.5">true</code>
               when the result comes from a custom override rather than the LibRedirect dataset.
             </p>
           </div>
 
           <div>
-            <h3 className="mb-2 text-sm font-semibold text-slate-200">Response (when not found)</h3>
-            <pre className="code-block overflow-x-auto text-xs">
+            <h3 className="meta-key mb-2">Response (when not found)</h3>
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Alternative frontend not found response example">
 {`{
   "original": "https://example.com",
   "expanded": null,
@@ -169,11 +200,11 @@ export default function ApiDocsPage() {
       </section>
 
       <section className="card p-6">
-        <h2 className="text-xl font-semibold text-white">JavaScript Example</h2>
+        <h2 className="section-title">JavaScript Example</h2>
         <div className="mt-4 space-y-4">
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">Clean a URL</h3>
+              <h3 className="meta-key">Clean a URL</h3>
               <button
                 onClick={() =>
                   handleCopy(
@@ -181,12 +212,20 @@ export default function ApiDocsPage() {
                     "js-clean"
                   )
                 }
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy clean JavaScript example"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "js-clean" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "js-clean" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "js-clean"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "js-clean" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "js-clean"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Clean URL JavaScript example">
 {`async function cleanUrl(url) {
   const response = await fetch(
     '${API_BASE}/api/clean?url=' + encodeURIComponent(url)
@@ -203,7 +242,7 @@ console.log(cleaned);`}
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-200">Find alternative frontend</h3>
+              <h3 className="meta-key">Find alternative frontend</h3>
               <button
                 onClick={() =>
                   handleCopy(
@@ -211,12 +250,20 @@ console.log(cleaned);`}
                     "js-alt"
                   )
                 }
-                className="text-xs text-slate-400 transition-colors hover:text-white"
+                aria-label="Copy alt JavaScript example"
+                className="text-[var(--text-dim)] transition-[color,transform] duration-[120ms] ease-[cubic-bezier(0.23,1,0.32,1)] hover:text-[var(--text)] active:scale-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                {copiedId === "js-alt" ? <IconCheck className="h-4 w-4" /> : <IconCopy className="h-4 w-4" />}
+                <span className="swap">
+                  <span className={`swap-item ${copiedId === "js-alt" ? "swap-item-out" : ""}`} aria-hidden={copiedId === "js-alt"}>
+                    <IconCopy className="h-4 w-4" />
+                  </span>
+                  <span className={`swap-item ${copiedId === "js-alt" ? "" : "swap-item-out"}`} aria-hidden={copiedId !== "js-alt"}>
+                    <IconCheck className="h-4 w-4" />
+                  </span>
+                </span>
               </button>
             </div>
-            <pre className="code-block overflow-x-auto text-xs">
+            <pre className="code-block overflow-x-auto" tabIndex={0} role="region" aria-label="Find alternative frontend JavaScript example">
 {`async function findAlternative(url) {
   const response = await fetch('${API_BASE}/api/alt', {
     method: 'POST',
@@ -235,10 +282,10 @@ if (altUrl) console.log(altUrl);`}
         </div>
       </section>
 
-      <section className="card border-blue-500/20 bg-blue-500/5 p-6">
-        <h2 className="text-lg font-semibold text-blue-400">CORS Enabled</h2>
-        <p className="mt-2 text-sm text-slate-300">
-          All API endpoints send <code className="rounded bg-white/5 px-1.5 py-0.5">Access-Control-Allow-Origin: *</code>, so you can
+      <section className="card border-[rgba(59,130,246,0.2)] bg-[rgba(59,130,246,0.05)] p-6">
+        <h2 className="section-title text-[var(--accent)]">CORS Enabled</h2>
+        <p className="mt-2 text-[13px] text-[var(--text-dim)]">
+          All API endpoints send <code className="border border-[var(--border)] bg-[rgba(255,255,255,0.03)] px-1.5 py-0.5">Access-Control-Allow-Origin: *</code>, so you can
           call them directly from any website or application.
         </p>
       </section>

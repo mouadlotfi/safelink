@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import clsx from "clsx";
-import { IconHistory, IconInfo, IconLink2, IconCode } from "./icons";
+import { IconHistory, IconInfo, IconLink2, IconCode, IconSettings } from "./icons";
 
 type NavItem = {
   href: string;
@@ -15,7 +15,8 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Clean", icon: IconLink2 },
   { href: "/history", label: "History", icon: IconHistory },
   { href: "/api-docs", label: "API", icon: IconCode },
-  { href: "/info", label: "Info", icon: IconInfo }
+  { href: "/info", label: "Info", icon: IconInfo },
+  { href: "/settings", label: "Settings", icon: IconSettings }
 ];
 
 export function Navigation() {
@@ -23,11 +24,10 @@ export function Navigation() {
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-[var(--border)] bg-[var(--bg-main)] lg:block">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 border-r border-[var(--border)] bg-[var(--bg-main)] lg:block">
         <div className="flex h-full flex-col p-6">
-          <Link href="/" className="mb-8 flex items-center gap-2">
-            <div className="h-2 w-2 rounded-full bg-blue-500"></div>
-            <span className="font-semibold text-white">Safelink</span>
+          <Link href="/" className="kicker mb-8 text-[var(--text)]">
+            Safelink
           </Link>
           <nav className="space-y-1">
             {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
@@ -37,13 +37,13 @@ export function Navigation() {
                   key={href}
                   href={href as "/"}
                   className={clsx(
-                    "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    "flex items-center gap-3 border px-3 py-2 text-[11px] uppercase tracking-[2px] transition-colors",
                     isActive
-                      ? "bg-blue-500/10 text-blue-400"
-                      : "text-slate-400 hover:bg-white/5 hover:text-slate-300"
+                      ? "border-[rgba(59,130,246,0.28)] bg-[rgba(59,130,246,0.07)] text-[var(--accent)]"
+                      : "border-transparent text-[rgba(241,245,249,0.6)] hover:border-[var(--border)] hover:text-[var(--text)]"
                   )}
                 >
-                  <Icon className="h-5 w-5" />
+                  <Icon className="h-4 w-4" />
                   {label}
                 </Link>
               );
@@ -52,7 +52,7 @@ export function Navigation() {
         </div>
       </aside>
 
-      <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--bg-main)]/95 backdrop-blur-lg lg:hidden">
+      <nav className="bottom-nav fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--bg-main)] lg:hidden">
         <div className="flex items-center justify-around px-4 py-3">
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const isActive = pathname === href;
@@ -61,11 +61,11 @@ export function Navigation() {
                 key={href}
                 href={href as "/"}
                 className={clsx(
-                  "flex flex-col items-center gap-1 text-xs font-medium transition-colors",
-                  isActive ? "text-blue-400" : "text-slate-400"
+                  "flex flex-col items-center gap-1 text-[10px] uppercase tracking-[1px] transition-colors",
+                  isActive ? "text-[var(--accent)]" : "text-[rgba(241,245,249,0.55)]"
                 )}
               >
-                <Icon className={clsx("h-5 w-5", isActive && "text-blue-500")} />
+                <Icon className="h-5 w-5" />
                 {label}
               </Link>
             );

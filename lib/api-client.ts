@@ -1,3 +1,5 @@
+import { getBackendBaseUrl } from "@/lib/preferences";
+
 export type CleanApiResponse = {
   original: string;
   expanded?: string;
@@ -22,18 +24,34 @@ type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 const inflight = new Map<string, Promise<unknown>>();
+const REQUEST_TIMEOUT_MS = 50_000;
 
 const fetchJson = async <T extends JsonValue>(input: RequestInfo, init?: RequestInit): Promise<T> => {
-  const response = await fetch(input, init);
-  const contentType = response.headers.get("content-type") ?? "";
-  const payload = contentType.includes("application/json") ? await response.json() : null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
-  if (!response.ok) {
-    const message = typeof payload === "object" && payload && "error" in payload ? String(payload.error) : response.statusText;
-    throw new Error(message || "Request failed");
+  try {
+    const response = await fetch(input, { ...init, signal: controller.signal });
+    const contentType = response.headers.get("content-type") ?? "";
+    const payload = contentType.includes("application/json") ? await response.json() : null;
+
+    if (!response.ok) {
+      const directMessage =
+        typeof payload === "object" && payload && !Array.isArray(payload)
+          ? [payload.error, payload.detail].find((value): value is string => typeof value === "string")
+          : null;
+      throw new Error(directMessage || response.statusText || "Request failed");
+    }
+
+    return payload as T;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error("Request timed out");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return payload as T;
 };
 
 const withInflight = <T>(key: string, factory: () => Promise<T>): Promise<T> => {
@@ -46,22 +64,30 @@ const withInflight = <T>(key: string, factory: () => Promise<T>): Promise<T> => 
   return promise;
 };
 
-export const cleanUrl = async (url: string): Promise<CleanApiResponse> =>
-  withInflight(`clean:${url}`, () =>
-    fetchJson<CleanApiResponse>("/api/clean", {
+const backendPath = (path: string, backendUrl: string): string =>
+  backendUrl ? `${backendUrl}${path}` : path;
+
+export const cleanUrl = async (url: string): Promise<CleanApiResponse> => {
+  const backendUrl = getBackendBaseUrl();
+  return withInflight(`clean:${backendUrl}:${url}`, () =>
+    fetchJson<CleanApiResponse>(backendPath("/api/clean", backendUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url })
     })
   );
+};
 
-export const fetchAlternativeFrontend = async (url: string): Promise<AlternativeApiResponse> =>
-  withInflight(`alt:${url}`, () =>
-    fetchJson<AlternativeApiResponse>("/api/alt", {
+export const fetchAlternativeFrontend = async (url: string): Promise<AlternativeApiResponse> => {
+  const backendUrl = getBackendBaseUrl();
+  return withInflight(`alt:${backendUrl}:${url}`, () =>
+    fetchJson<AlternativeApiResponse>(backendPath("/api/alt", backendUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url })
     })
   );
+};
 
-export const fetchStats = async (): Promise<StatsApiResponse> => fetchJson<StatsApiResponse>("/api/stats");
+export const fetchStats = async (): Promise<StatsApiResponse> =>
+  fetchJson<StatsApiResponse>(backendPath("/api/stats", getBackendBaseUrl()));

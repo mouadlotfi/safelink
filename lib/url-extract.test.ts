@@ -23,6 +23,26 @@ describe("extractUrls", () => {
   it("returns an empty array when there are no URLs", () => {
     expect(extractUrls("nothing here")).toEqual([]);
   });
+
+  it("strips an unmatched trailing parenthesis", () => {
+    expect(extractUrls("(https://example.com/a?utm_source=x)")).toEqual([
+      "https://example.com/a?utm_source=x"
+    ]);
+  });
+
+  it("strips unmatched trailing square and curly brackets", () => {
+    expect(extractUrls("[https://example.com/a]")).toEqual(["https://example.com/a"]);
+    expect(extractUrls("{https://example.com/b}")).toEqual(["https://example.com/b"]);
+  });
+
+  it("keeps balanced brackets inside URLs", () => {
+    expect(extractUrls("https://en.wikipedia.org/wiki/Foo_(bar)")).toEqual([
+      "https://en.wikipedia.org/wiki/Foo_(bar)"
+    ]);
+    expect(extractUrls("(https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual([
+      "https://en.wikipedia.org/wiki/Foo_(bar)"
+    ]);
+  });
 });
 
 describe("replaceUrlsInText", () => {

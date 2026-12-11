@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { OPTIONS_HEADERS, enforceRateLimit, errorResponse, serviceErrorResponse, successResponse, validateUrl } from "@/app/api/_shared";
+import { OPTIONS_HEADERS, enforceRateLimit, errorResponse, readJsonBody, serviceErrorResponse, successResponse, validateUrl } from "@/app/api/_shared";
 import { getCleanedUrl } from "@/lib/url-service";
 
 export const dynamic = "force-dynamic";
@@ -37,13 +37,12 @@ export async function POST(request: NextRequest) {
     return limited;
   }
 
-  let body: unknown;
-
-  try {
-    body = await request.json();
-  } catch {
-    return errorResponse("Invalid JSON in request body", 400);
+  const parsedBody = await readJsonBody(request);
+  if (!parsedBody.ok) {
+    return parsedBody.response;
   }
+
+  const body: unknown = parsedBody.body;
 
   if (!body || typeof body !== "object") {
     return errorResponse("Request body must be a JSON object", 400);

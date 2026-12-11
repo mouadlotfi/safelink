@@ -103,7 +103,7 @@ docker compose -f docker-compose.dev.yml up --build
 ### Frontend Patterns (Next.js / React)
 - **Client Components**: Mark interactive UI with `"use client"` at the top (`url-processor.tsx`, `history-view.tsx`, `toast.tsx`).
 - **In-Flight Request Deduplication**: `lib/api-client.ts` wraps fetch calls in `withInflight(key, factory)` to prevent duplicate concurrent network requests for the same URL.
-- **Local History Management**: `lib/history.ts` encapsulates all `localStorage` reads/writes under key `safelink-history`. Components must use `appendHistory`, `readHistory`, `clearHistory`, or `findByOriginalUrl`. History is capped at 400 entries / 30-day expiry / 4 MB storage with automatic halving on quota errors.
+- **Local History Management**: `lib/history.ts` encapsulates all `localStorage` reads/writes under key `safelink-history`. Components must use `appendHistory`, `readHistory`, `clearHistory`,. History is capped at 400 entries / 30-day expiry / 4 MB storage with automatic halving on quota errors.
 - **Toast Notifications**: Managed through `useToast()` hook and `<ToastProvider>` in `app/layout.tsx`.
 - **Text & Multiline URL Extraction**: `lib/url-extract.ts` uses regex to extract and replace URLs in freeform text without mangling surrounding punctuation.
 

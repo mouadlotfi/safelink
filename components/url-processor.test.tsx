@@ -76,6 +76,41 @@ describe("UrlProcessor", () => {
     expect(screen.getByLabelText<HTMLTextAreaElement>("Enter URLs").value).toBe("");
   });
 
+  it("shows the cleaned result while the alternative lookup is still pending", async () => {
+    let resolveAlt!: (value: {
+      original: string;
+      cleaned: string;
+      service: string;
+      alternative: string;
+      isCustomFrontend: boolean;
+    }) => void;
+    const altPromise = new Promise<Parameters<typeof resolveAlt>[0]>((resolve) => {
+      resolveAlt = resolve;
+    });
+
+    mocks.cleanUrl.mockResolvedValue({ original: TRACKED, cleaned: CLEANED, wasExpanded: false });
+    mocks.fetchAlternativeFrontend.mockReturnValue(altPromise);
+
+    render(<UrlProcessor />);
+    pasteInto(screen.getByLabelText("Enter URLs"), TRACKED);
+
+    expect(await screen.findByText(CLEANED)).toBeInTheDocument();
+    expect(screen.queryByText("Alternative Frontend")).not.toBeInTheDocument();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Enter URLs").value).toBe("");
+
+    resolveAlt({
+      original: TRACKED,
+      cleaned: CLEANED,
+      service: "Example",
+      alternative: "https://alt.example/",
+      isCustomFrontend: false,
+    });
+
+    expect(await screen.findByText("Alternative Frontend")).toBeInTheDocument();
+    expect(screen.getByText("https://alt.example/")).toBeInTheDocument();
+    expect(screen.getByText("Example")).toBeInTheDocument();
+  });
+
   it("ignores trailing text after a URL in URL mode", async () => {
     const url = "https://social.example/user/status/1234567890?s=20";
     mocks.cleanUrl.mockResolvedValue({ original: url, cleaned: url, wasExpanded: false });
@@ -238,7 +273,7 @@ https://good.example/?utm_source=y`);
     fireEvent.click(screen.getByRole("button", { name: "Paste & Clean" }));
 
     expect(await screen.findByText(CLEANED)).toBeInTheDocument();
-    delete (navigator as { clipboard?: unknown }).clipboard;
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   });
 
   it("copies the cleaned URL to the clipboard", async () => {
@@ -254,5 +289,124 @@ https://good.example/?utm_source=y`);
 
     expect(mocks.copyText).toHaveBeenCalledWith(CLEANED);
     expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  it("replays the ash overlay when a new clean finishes over existing results and does not replay on copy", async () => {
+    const readText = vi
+      .fn()
+      .mockResolvedValueOnce(TRACKED)
+      .mockResolvedValueOnce("https://second.example/?utm_medium=social");
+    Object.defineProperty(navigator, "clipboard", {
+      value: { readText },
+      configurable: true,
+    });
+    mocks.copyText.mockResolvedValue(undefined);
+    mocks.cleanUrl.mockImplementation(async (url: string) => ({
+      original: url,
+      cleaned: url.replace(/\?.*$/, ""),
+      wasExpanded: false,
+    }));
+    mocks.fetchAlternativeFrontend.mockRejectedValue(new Error("down"));
+
+    try {
+      const { container } = render(<UrlProcessor />);
+      expect(container.querySelector(".input-ash-overlay")).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Paste & Clean" }));
+      await screen.findByText(CLEANED);
+      const firstAshOverlay = container.querySelector(".input-ash-overlay");
+      expect(firstAshOverlay).not.toBeNull();
+      expect(firstAshOverlay).toHaveAttribute("aria-hidden", "true");
+      expect(firstAshOverlay?.textContent).toBe(TRACKED);
+      const firstAshText = Array.from(firstAshOverlay?.querySelectorAll(".ash-char") ?? [])
+        .map((el) => el.textContent)
+        .join("");
+      expect(firstAshText).toBe("?utm_source=newsletter");
+
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      await screen.findByRole("button", { name: "Copied" });
+      expect(container.querySelector(".input-ash-overlay")).toBe(firstAshOverlay);
+
+      fireEvent.click(screen.getByRole("button", { name: "Paste & Clean" }));
+      await screen.findByText("https://second.example/");
+      const secondAshOverlay = container.querySelector(".input-ash-overlay");
+      expect(secondAshOverlay).not.toBeNull();
+      expect(secondAshOverlay).not.toBe(firstAshOverlay);
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    }
+  });
+
+  it("does not show an ash overlay when every URL fails", async () => {
+    mocks.cleanUrl.mockRejectedValue(new Error("backend down"));
+
+    const { container } = render(<UrlProcessor />);
+    pasteInto(screen.getByLabelText("Enter URLs"), TRACKED);
+
+    await screen.findByText("backend down");
+    expect(container.querySelector(".input-ash-overlay")).toBeNull();
+  });
+
+  it("does not ash path/host characters when a short link expands", async () => {
+    const shortUrl = "https://web.facebook.com/share/p/19pL2nZ2fv/";
+    const expanded =
+      "https://www.facebook.com/MetaforDevelopers/posts/example/1619547016872294/";
+    const shortTracked = "https://redd.it/abc123?utm_source=x";
+    const expandedTracked = "https://www.reddit.com/comments/abc123?utm_source=x";
+    const cleanedTracked = "https://www.reddit.com/comments/abc123";
+
+    mocks.cleanUrl
+      .mockResolvedValueOnce({
+        original: shortUrl,
+        expanded,
+        cleaned: expanded,
+        wasExpanded: true,
+      })
+      .mockResolvedValueOnce({
+        original: shortTracked,
+        expanded: expandedTracked,
+        cleaned: cleanedTracked,
+        wasExpanded: true,
+      });
+    mocks.fetchAlternativeFrontend.mockRejectedValue(new Error("down"));
+
+    const { container } = render(<UrlProcessor />);
+
+    pasteInto(screen.getByLabelText("Enter URLs"), shortUrl);
+    expect(await screen.findByText(expanded)).toBeInTheDocument();
+    expect(container.querySelector(".input-ash-overlay")).toBeNull();
+
+    pasteInto(screen.getByLabelText("Enter URLs"), shortTracked);
+    expect(await screen.findByText(cleanedTracked)).toBeInTheDocument();
+    const overlay = container.querySelector(".input-ash-overlay");
+    expect(overlay?.textContent).toBe(expandedTracked);
+    const ash = Array.from(overlay?.querySelectorAll(".ash-char") ?? [])
+      .map((el) => el.textContent)
+      .join("");
+    expect(ash).toBe("?utm_source=x");
+  });
+
+  it("skips ash crumble and uses a plain fade when original equals cleaned", async () => {
+    mocks.cleanUrl.mockResolvedValue({ original: CLEANED, cleaned: CLEANED, wasExpanded: false });
+    mocks.fetchAlternativeFrontend.mockRejectedValue(new Error("down"));
+
+    const { container } = render(<UrlProcessor />);
+    pasteInto(screen.getByLabelText("Enter URLs"), CLEANED);
+
+    expect(await screen.findByText(CLEANED)).toBeInTheDocument();
+    const overlay = container.querySelector(".input-ash-overlay");
+    expect(overlay).toHaveClass("input-ash-overlay-plain");
+    expect(container.querySelectorAll(".ash-char")).toHaveLength(0);
+  });
+
+  it("shows no input overlay while a clean is loading", async () => {
+    mocks.cleanUrl.mockImplementation(() => new Promise<void>(() => {}));
+    mocks.fetchAlternativeFrontend.mockRejectedValue(new Error("down"));
+
+    const { container } = render(<UrlProcessor />);
+    expect(container.querySelector(".input-ash-overlay")).toBeNull();
+
+    pasteInto(screen.getByLabelText("Enter URLs"), TRACKED);
+    expect(container.querySelector(".input-ash-overlay")).toBeNull();
   });
 });

@@ -42,6 +42,15 @@ export const IconInfo = createIcon(
   </>
 );
 
+export const IconSettings = createIcon(
+  <>
+    <circle cx="8" cy="6" r="2" />
+    <circle cx="16" cy="12" r="2" />
+    <circle cx="8" cy="18" r="2" />
+    <path d="M10 6h11M2 6h4M18 12h4M2 12h12M10 18h11M2 18h4" />
+  </>
+);
+
 export const IconLink2 = createIcon(
   <>
     <path d="M15 7h3a5 5 0 0 1 0 10h-3" />
@@ -98,5 +107,4 @@ export const IconCode = createIcon(
   </>
 );
 
-export const IconX = createIcon(<path d="M18 6 6 18M6 6l12 12" />);
 

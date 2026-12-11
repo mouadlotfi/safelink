@@ -7,6 +7,11 @@ const PUBLIC_RATE_LIMIT = 60;
 const KEYED_RATE_LIMIT = 600;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
+// Proxy headers are only trustworthy when a reverse proxy/CDN we control sets
+// or appends them. Without that, a direct client can spoof x-real-ip or
+// x-forwarded-for and rotate its rate-limit bucket at will.
+const TRUST_PROXY_HEADERS = process.env.SAFELINK_TRUST_PROXY === "1";
+
 const apiKeySet = new Set(
   (process.env.API_KEYS ?? "")
     .split(",")
@@ -26,6 +31,29 @@ const rateLimitResponse = (retryAfterSeconds: number): NextResponse =>
     }
   );
 
+export const getClientIp = (request: NextRequest): string => {
+  if (!TRUST_PROXY_HEADERS) {
+    return "unknown";
+  }
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) {
+    return realIp;
+  }
+
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  const hops = forwardedFor
+    ?.split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+
+  if (!hops || hops.length === 0) {
+    return "unknown";
+  }
+
+  return hops[hops.length - 1];
+};
+
 export function enforceRateLimit(request: NextRequest): NextResponse | null {
   const apiKey = request.headers.get("x-api-key")?.trim();
 
@@ -37,11 +65,7 @@ export function enforceRateLimit(request: NextRequest): NextResponse | null {
     return result.allowed ? null : rateLimitResponse(result.retryAfterSeconds);
   }
 
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
-  const result = publicLimiter(`ip:${ip}`);
+  const result = publicLimiter(`ip:${getClientIp(request)}`);
   return result.allowed ? null : rateLimitResponse(result.retryAfterSeconds);
 }
 
@@ -58,6 +82,58 @@ export const OPTIONS_HEADERS = {
 
 export const errorResponse = (message: string, status: number): NextResponse =>
   NextResponse.json({ error: message }, { status, headers: CORS_HEADERS });
+
+// 64 KiB covers an 8,192-char URL JSON-escaped at up to 6 bytes per character.
+export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+const BODY_TOO_LARGE_MESSAGE = "Request body too large";
+
+export const readJsonBody = async (
+  request: NextRequest
+): Promise<{ ok: true; body: unknown } | { ok: false; response: NextResponse }> => {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength) {
+    const declaredLength = Number(contentLength);
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BODY_BYTES) {
+      return { ok: false, response: errorResponse(BODY_TOO_LARGE_MESSAGE, 413) };
+    }
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) {
+    return { ok: false, response: errorResponse("Invalid JSON in request body", 400) };
+  }
+
+  const decoder = new TextDecoder();
+  let text = "";
+  let receivedBytes = 0;
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+
+      receivedBytes += value.byteLength;
+      if (receivedBytes > MAX_REQUEST_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, response: errorResponse(BODY_TOO_LARGE_MESSAGE, 413) };
+      }
+
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  } catch {
+    return { ok: false, response: errorResponse("Invalid JSON in request body", 400) };
+  }
+
+  try {
+    return { ok: true, body: JSON.parse(text) };
+  } catch {
+    return { ok: false, response: errorResponse("Invalid JSON in request body", 400) };
+  }
+};
 
 export const successResponse = (body: unknown): NextResponse =>
   NextResponse.json(body, {

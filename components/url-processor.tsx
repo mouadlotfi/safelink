@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { appendHistory } from "@/lib/history";
 import { cleanUrl as cleanUrlViaApi, fetchAlternativeFrontend } from "@/lib/api-client";
 import { copyText } from "@/lib/clipboard";
 import { extractUrls, replaceUrlsInText } from "@/lib/url-extract";
+import { incrementPersonalCleanedCount } from "@/lib/preferences";
 import { STATS_UPDATED_EVENT } from "./links-cleaned-counter";
-import { IconArrowUpRight, IconClipboardPaste, IconCopy, IconCheck, IconLoader, IconX } from "./icons";
+import { IconArrowUpRight, IconClipboardPaste, IconCopy, IconCheck, IconLoader } from "./icons";
 import { useToast } from "./toast";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
@@ -21,7 +22,9 @@ type AlternativeFrontendMatch = {
 
 type CleanLineResult = {
   original: string;
+  expanded?: string;
   cleaned: string;
+  wasExpanded: boolean;
   altFrontend: string | null;
   service?: string;
   isCustomFrontend?: boolean;
@@ -67,6 +70,169 @@ const formatInvalidUrlMessage = (invalidUrls: string[], total: number): string =
   return `Invalid URL${suffix}: ${invalidUrls.join(", ")}`;
 };
 
+const TOAST_URL_MAX_CHARS = 80;
+
+const truncateUrlForToast = (value: string): string => {
+  const chars = Array.from(value);
+  if (chars.length <= TOAST_URL_MAX_CHARS) {
+    return value;
+  }
+  return `${chars.slice(0, TOAST_URL_MAX_CHARS - 1).join("")}…`;
+};
+
+type DiffSegment = {
+  text: string;
+  removed: boolean;
+};
+
+type AshOverlayState = {
+  runId: number;
+  segments: DiffSegment[];
+  hasRemoved: boolean;
+  fadeDelayMs: number;
+};
+
+const MAX_ASH_SPANS = 120;
+
+const pushSegment = (segments: DiffSegment[], text: string, removed: boolean): void => {
+  if (!text) {
+    return;
+  }
+  const last = segments[segments.length - 1];
+  if (last && last.removed === removed) {
+    last.text += text;
+  } else {
+    segments.push({ text, removed });
+  }
+};
+
+const diffOriginalToCleaned = (original: string, cleaned: string): DiffSegment[] => {
+  if (original === cleaned) {
+    return [{ text: original, removed: false }];
+  }
+
+  let prefixLen = 0;
+  const minLen = Math.min(original.length, cleaned.length);
+  while (prefixLen < minLen && original[prefixLen] === cleaned[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  while (
+    suffixLen < minLen - prefixLen &&
+    original[original.length - 1 - suffixLen] === cleaned[cleaned.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  const segments: DiffSegment[] = [];
+  pushSegment(segments, original.slice(0, prefixLen), false);
+
+  const origMid = original.slice(prefixLen, original.length - suffixLen);
+  const cleanMid = cleaned.slice(prefixLen, cleaned.length - suffixLen);
+
+  if (cleanMid.length === 0) {
+    pushSegment(segments, origMid, true);
+  } else {
+    const origTokens = origMid.split(/(?=[?&#])|(?<=[?&#])/).filter(Boolean);
+    const cleanTokens = cleanMid.split(/(?=[?&#])|(?<=[?&#])/).filter(Boolean);
+
+    if (origTokens.length * cleanTokens.length <= 4096) {
+      const m = origTokens.length;
+      const n = cleanTokens.length;
+      const dp: number[][] = Array.from({ length: m + 1 }, () => Array<number>(n + 1).fill(0));
+      for (let i = m - 1; i >= 0; i--) {
+        for (let j = n - 1; j >= 0; j--) {
+          if (origTokens[i] === cleanTokens[j]) {
+            dp[i][j] = Math.max(1 + dp[i + 1][j + 1], dp[i + 1][j], dp[i][j + 1]);
+          } else {
+            dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+          }
+        }
+      }
+
+      let i = 0;
+      let j = 0;
+      while (i < m) {
+        if (
+          j < n &&
+          origTokens[i] === cleanTokens[j] &&
+          dp[i][j] === 1 + dp[i + 1][j + 1] &&
+          dp[i + 1][j] < dp[i][j]
+        ) {
+          pushSegment(segments, origTokens[i], false);
+          i++;
+          j++;
+        } else if (j < n && dp[i][j + 1] > dp[i + 1][j]) {
+          j++;
+        } else {
+          pushSegment(segments, origTokens[i], true);
+          i++;
+        }
+      }
+    } else {
+      pushSegment(segments, origMid, true);
+    }
+  }
+
+  pushSegment(segments, original.slice(original.length - suffixLen), false);
+  return segments;
+};
+
+const renderAshSegments = (segments: DiffSegment[]): ReactNode => {
+  const totalRemovedChars = segments.reduce(
+    (sum, segment) => sum + (segment.removed ? Array.from(segment.text).length : 0),
+    0
+  );
+  const chunkSize = totalRemovedChars > MAX_ASH_SPANS ? Math.ceil(totalRemovedChars / MAX_ASH_SPANS) : 1;
+  const totalUnits = Math.max(1, Math.ceil(totalRemovedChars / chunkSize));
+  let removedUnitIdx = 0;
+
+  return segments.map((segment, segIdx) => {
+    if (!segment.removed) {
+      const keptParts = segment.text.split(/(?<=[/:?&#=])/).filter(Boolean);
+      return keptParts.map((part, partIdx) => (
+        <span key={`kept-${segIdx}-${partIdx}`}>{part}</span>
+      ));
+    }
+
+    const chars = Array.from(segment.text);
+    const units: string[] = [];
+    for (let i = 0; i < chars.length; i += chunkSize) {
+      units.push(chars.slice(i, i + chunkSize).join(""));
+    }
+
+    return units.map((unit) => {
+      const idx = removedUnitIdx++;
+      const delayMs =
+        totalUnits <= 1
+          ? 0
+          : totalUnits <= 25
+            ? idx * 10
+            : Math.round((idx / (totalUnits - 1)) * 240);
+      const dx = ((idx % 4) - 1.5) * 2;
+      const rot = idx % 2 === 0 ? -((idx % 3) * 3 + 4) : (idx % 3) * 3 + 4;
+      const hasFleck = idx % 2 === 0;
+
+      return (
+        <span
+          key={`ash-${segIdx}-${idx}`}
+          className={hasFleck ? "ash-char ash-char-fleck" : "ash-char"}
+          style={
+            {
+              "--ash-delay": `${delayMs}ms`,
+              "--ash-dx": `${dx}px`,
+              "--ash-rot": `${rot}deg`,
+            } as CSSProperties
+          }
+        >
+          {unit}
+        </span>
+      );
+    });
+  });
+};
+
 export function UrlProcessor() {
   const [input, setInput] = useState("");
   const [mode, setMode] = useState<InputMode>("urls");
@@ -77,10 +243,12 @@ export function UrlProcessor() {
   const [altFrontend, setAltFrontend] = useState<AlternativeFrontendMatch | null>(null);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [lastCleanCount, setLastCleanCount] = useState(0);
+  const [ashOverlay, setAshOverlay] = useState<AshOverlayState | null>(null);
 
   const { showToast } = useToast();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const allowFocusAfterCopyRef = useRef(true);
+  const ashRunIdRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -110,6 +278,7 @@ export function UrlProcessor() {
     setFailures([]);
     setAltFrontend(null);
     setLastCleanCount(0);
+    setAshOverlay(null);
   }, []);
 
   useEffect(() => {
@@ -169,7 +338,9 @@ export function UrlProcessor() {
               ok: true as const,
               value: {
                 original: url,
+                expanded: data.expanded,
                 cleaned: data.cleaned,
+                wasExpanded: data.wasExpanded,
                 altFrontend: null
               }
             };
@@ -213,30 +384,13 @@ export function UrlProcessor() {
         return;
       }
 
+      setAshOverlay(null);
       setLoading(true);
       setAltFrontend(null);
       try {
         const { results: cleanedResults, failures: failedResults } = await cleanUrls(urls);
 
-        let match: AlternativeFrontendMatch | null = null;
-        if (urls.length === 1 && cleanedResults.length === 1) {
-          try {
-            const alt = await fetchAlternativeFrontend(urls[0]);
-            if (alt.alternative) {
-              match = {
-                service: alt.service ?? "unknown",
-                frontendUrl: alt.alternative,
-                isCustomOverride: alt.isCustomFrontend
-              };
-              cleanedResults[0].altFrontend = match.frontendUrl;
-              cleanedResults[0].service = match.service;
-              cleanedResults[0].isCustomFrontend = match.isCustomOverride;
-            }
-          } catch {
-            // Alternative lookup is non-critical; cleaning should still succeed.
-          }
-        }
-
+        // Render results before the optional alternative lookup.
         if (mode === "text") {
           const replacements = new Map(
             cleanedResults.map((result) => [result.original, result.cleaned])
@@ -249,8 +403,79 @@ export function UrlProcessor() {
         setResults(cleanedResults);
         setFailures(failedResults);
         setLastCleanCount(cleanedResults.length);
+        if (cleanedResults.length > 0) {
+          incrementPersonalCleanedCount(cleanedResults.length);
+          if (mode === "urls" && cleanedResults.length === 1) {
+            const result = cleanedResults[0];
+            // Diff expanded short links from the expanded URL, not the typed link.
+            const ashSource = result.wasExpanded ? result.expanded : result.original;
+            if (!ashSource || (result.wasExpanded && ashSource === result.cleaned)) {
+              setAshOverlay(null);
+            } else {
+              const segments = diffOriginalToCleaned(ashSource, result.cleaned);
+              const removedCount = segments.reduce(
+                (sum, segment) => sum + (segment.removed ? Array.from(segment.text).length : 0),
+                0
+              );
+              const hasRemoved = removedCount > 0;
+              if (result.wasExpanded && !hasRemoved) {
+                setAshOverlay(null);
+              } else {
+                const maxCharDelay = Math.min(Math.max(removedCount - 1, 0) * 10, 240);
+                const fadeDelayMs = Math.max(460, maxCharDelay + 340);
+                ashRunIdRef.current += 1;
+                setAshOverlay({
+                  runId: ashRunIdRef.current,
+                  segments,
+                  hasRemoved,
+                  fadeDelayMs,
+                });
+              }
+            }
+          } else {
+            setAshOverlay(null);
+          }
+        }
 
         setInput("");
+
+        if (failedResults.length > 0) {
+          const detail = failedResults
+            .map((failure) => `${truncateUrlForToast(failure.original)}: ${failure.error}`)
+            .join("; ");
+          showToast(`${failedResults.length} URL${failedResults.length > 1 ? "s" : ""} failed — ${detail}`, "error");
+        }
+
+        window.dispatchEvent(new Event(STATS_UPDATED_EVENT));
+
+        // The optional alt lookup runs after the cleaned result is visible.
+        let match: AlternativeFrontendMatch | null = null;
+        if (urls.length === 1 && cleanedResults.length === 1) {
+          try {
+            const alt = await fetchAlternativeFrontend(urls[0]);
+            if (alt.alternative) {
+              match = {
+                service: alt.service ?? "unknown",
+                frontendUrl: alt.alternative,
+                isCustomOverride: alt.isCustomFrontend
+              };
+              setResults((previous) =>
+                previous.map((result, index) =>
+                  index === 0
+                    ? {
+                        ...result,
+                        altFrontend: match!.frontendUrl,
+                        service: match!.service,
+                        isCustomFrontend: match!.isCustomOverride,
+                      }
+                    : result
+                )
+              );
+            }
+          } catch {
+            // Optional: keep the cleaned result if alt lookup fails.
+          }
+        }
 
         setAltFrontend(match);
 
@@ -258,13 +483,6 @@ export function UrlProcessor() {
           const alternativeUrl = urls.length === 1 && match ? match.frontendUrl : null;
           pushHistory(result.original, result.cleaned, alternativeUrl);
         });
-
-        if (failedResults.length > 0) {
-          const detail = failedResults.map((failure) => `${failure.original}: ${failure.error}`).join("; ");
-          showToast(`${failedResults.length} URL${failedResults.length > 1 ? "s" : ""} failed — ${detail}`, "error");
-        }
-
-        window.dispatchEvent(new Event(STATS_UPDATED_EVENT));
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Failed to clean URL", "error");
       } finally {
@@ -323,49 +541,73 @@ export function UrlProcessor() {
   const hasResults = results.length > 0 || failures.length > 0;
   const joinedCleaned = results.map((result) => result.cleaned).join("\n");
   const copyTarget = mode === "text" ? output : joinedCleaned;
+  const isCleanedCopied = copiedUrl === copyTarget && Boolean(copyTarget);
+  const isAltCopied = Boolean(altFrontend) && copiedUrl === altFrontend?.frontendUrl;
 
 
   return (
     <div className="space-y-6">
-      <div className="card p-6">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <label htmlFor="url-input" className="block text-sm font-medium text-slate-300">
+      <div className="card card-bracket p-6">
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <label htmlFor="url-input" className="label">
             {mode === "text" ? "Paste text" : "Enter URLs"}
           </label>
-          <div className="inline-flex rounded-lg border border-[var(--border)] bg-white/5 p-0.5">
+          <div className="seg">
             <button
               type="button"
               onClick={() => handleModeChange("urls")}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === "urls" ? "bg-blue-500/20 text-blue-300" : "text-slate-400 hover:text-slate-200"
-              }`}
+              className={`seg-btn ${mode === "urls" ? "seg-btn-active" : ""}`}
             >
               URLs
             </button>
             <button
               type="button"
               onClick={() => handleModeChange("text")}
-              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                mode === "text" ? "bg-blue-500/20 text-blue-300" : "text-slate-400 hover:text-slate-200"
-              }`}
+              className={`seg-btn ${mode === "text" ? "seg-btn-active" : ""}`}
             >
               Text
             </button>
           </div>
         </div>
-        <textarea
-          id="url-input"
-          placeholder={
-            mode === "text"
-              ? "Paste any text containing links…"
-              : "https://example.com/?utm_source=newsletter\nhttps://other.example/?ref=x"
-          }
-          value={input}
-          onChange={handleInputChange}
-          onPaste={handleInputPaste}
-          ref={textareaRef}
-          className="input w-full min-h-[120px] resize-y"
-        />
+        <div className="relative">
+          <textarea
+            id="url-input"
+            placeholder={
+              mode === "text"
+                ? "Paste any text containing links…"
+                : "https://example.com/?utm_source=newsletter\nhttps://other.example/?ref=x"
+            }
+            value={input}
+            onChange={handleInputChange}
+            onPaste={handleInputPaste}
+            ref={textareaRef}
+            inputMode={mode === "urls" ? "url" : "text"}
+            autoCapitalize="none"
+            autoCorrect="off"
+            autoComplete="off"
+            spellCheck={false}
+            className="input block w-full min-h-[120px] resize-y"
+          />
+          {ashOverlay && (
+            <div
+              key={`input-ash-${ashOverlay.runId}`}
+              aria-hidden="true"
+              data-text={ashOverlay.hasRemoved ? undefined : ashOverlay.segments[0]?.text}
+              className={
+                ashOverlay.hasRemoved
+                  ? "input-ash-overlay"
+                  : "input-ash-overlay input-ash-overlay-plain"
+              }
+              style={
+                ashOverlay.hasRemoved
+                  ? ({ "--ash-fade-delay": `${ashOverlay.fadeDelayMs}ms` } as CSSProperties)
+                  : undefined
+              }
+            >
+              {ashOverlay.hasRemoved ? renderAshSegments(ashOverlay.segments) : null}
+            </div>
+          )}
+        </div>
 
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={handlePasteClean} disabled={loading} className="btn btn-primary">
@@ -377,9 +619,9 @@ export function UrlProcessor() {
       </div>
 
       {hasResults && (
-        <div className="card p-6 animate-slide-up">
-          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-sm font-medium text-slate-300">
+        <div className="card p-6">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <span className="section-title">
               {mode === "text" ? "Cleaned text" : lastCleanCount > 1 ? `Cleaned URLs (${lastCleanCount})` : "Cleaned URL"}
             </span>
             {copyTarget && (
@@ -387,22 +629,21 @@ export function UrlProcessor() {
                 <button
                   type="button"
                   onClick={() => handleCopy(copyTarget, mode === "text" ? "Text" : "URLs")}
-                  className="btn btn-secondary !px-3 !py-2 text-xs"
+                  className="btn btn-secondary btn-sm"
                 >
-                  {copiedUrl === copyTarget && copyTarget ? (
-                    <>
-                      <IconCheck className="h-3.5 w-3.5" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
+                  <span className="swap">
+                    <span className={`swap-item ${isCleanedCopied ? "swap-item-out" : ""}`} aria-hidden={isCleanedCopied}>
                       <IconCopy className="h-3.5 w-3.5" />
                       Copy
-                    </>
-                  )}
+                    </span>
+                    <span className={`swap-item ${isCleanedCopied ? "" : "swap-item-out"}`} aria-hidden={!isCleanedCopied}>
+                      <IconCheck className="h-3.5 w-3.5" />
+                      Copied
+                    </span>
+                  </span>
                 </button>
                 {mode === "urls" && lastCleanCount === 1 && results[0] && (
-                  <a href={results[0].cleaned} target="_blank" rel="noreferrer" className="btn btn-secondary !px-3 !py-2 text-xs">
+                  <a href={results[0].cleaned} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
                     Open
                     <IconArrowUpRight className="h-3.5 w-3.5" />
                   </a>
@@ -418,10 +659,10 @@ export function UrlProcessor() {
               {failures.map((failure) => (
                 <li
                   key={failure.original}
-                  className="rounded-lg border border-red-500/20 bg-red-500/5 px-4 py-3"
+                  className="border border-[rgba(248,113,113,0.2)] bg-[rgba(248,113,113,0.05)] px-4 py-3"
                 >
-                  <p className="break-all font-mono text-xs text-red-300">{failure.original}</p>
-                  <p className="mt-1 text-xs text-red-400/70">{failure.error}</p>
+                  <p className="break-all text-[12px] text-[var(--error)]">{failure.original}</p>
+                  <p className="mt-1 text-[11px] text-[rgba(248,113,113,0.7)]">{failure.error}</p>
                 </li>
               ))}
             </ul>
@@ -430,47 +671,46 @@ export function UrlProcessor() {
       )}
 
       {altFrontend && (
-        <div className="card p-6 animate-slide-up">
-          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="card p-6">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-slate-300">Alternative Frontend</span>
+              <span className="section-title">Alternative Frontend</span>
               <span className="badge">{altFrontend.service}</span>
               {altFrontend.isCustomOverride && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-blue-500/20 bg-blue-500/10 px-2 py-0.5 text-xs font-medium text-blue-400">
-                  Custom
-                </span>
+                <span className="chip chip-muted">Custom</span>
               )}
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => handleCopy(altFrontend.frontendUrl, "Alternative URL")}
-                className="btn btn-secondary !px-3 !py-2 text-xs"
+                className="btn btn-secondary btn-sm"
               >
-                {copiedUrl === altFrontend.frontendUrl ? (
-                  <>
-                    <IconCheck className="h-3.5 w-3.5" />
-                    Copied
-                  </>
-                ) : (
-                  <>
+                <span className="swap">
+                  <span className={`swap-item ${isAltCopied ? "swap-item-out" : ""}`} aria-hidden={isAltCopied}>
                     <IconCopy className="h-3.5 w-3.5" />
                     Copy
-                  </>
-                )}
+                  </span>
+                  <span className={`swap-item ${isAltCopied ? "" : "swap-item-out"}`} aria-hidden={!isAltCopied}>
+                    <IconCheck className="h-3.5 w-3.5" />
+                    Copied
+                  </span>
+                </span>
               </button>
               <a
                 href={altFrontend.frontendUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="btn btn-secondary !px-3 !py-2 text-xs"
+                className="btn btn-secondary btn-sm"
               >
                 Open
                 <IconArrowUpRight className="h-3.5 w-3.5" />
               </a>
             </div>
           </div>
-          <div className="code-block">{altFrontend.frontendUrl}</div>
+          <div className="code-block">
+            {altFrontend.frontendUrl}
+          </div>
         </div>
       )}
     </div>

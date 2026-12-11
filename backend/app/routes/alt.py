@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel
 
 from ..lib.url_service import get_alternative_frontend
 from ._shared import validate_url
@@ -8,7 +8,7 @@ router = APIRouter()
 
 
 class AltRequest(BaseModel):
-    url: HttpUrl
+    url: str
 
 
 class AltResponse(BaseModel):
@@ -41,7 +41,7 @@ async def alt_frontend_get(
 
 @router.post("/alt", response_model=AltResponse)
 async def alt_frontend_post(request: AltRequest):
-    validated_url = validate_url(str(request.url))
+    validated_url = validate_url(request.url)
     try:
         result = await get_alternative_frontend(validated_url)
         return AltResponse(

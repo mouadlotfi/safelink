@@ -150,6 +150,8 @@ jobs:
       PORT: ${{ vars.PORT || '3044' }}
       NEXT_PUBLIC_WEBSITE_URL: ${{ vars.NEXT_PUBLIC_WEBSITE_URL || vars.WEBSITE_URL || 'http://localhost:3044' }}
       API_KEYS: ${{ secrets.API_KEYS || '' }}
+      # Unset by default; set the repository variable only when deployed behind a trusted proxy.
+      SAFELINK_TRUST_PROXY: ${{ vars.SAFELINK_TRUST_PROXY || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

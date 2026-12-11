@@ -1,9 +1,59 @@
+import socket
 from urllib.parse import urlencode, urlunparse
 
 import httpx
 import pytest
 
 from app.lib import url_expander
+
+
+class FakeStreamResponse:
+    def __init__(
+        self,
+        url: str,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        body: bytes = b"",
+        chunk_size: int = 1024,
+    ) -> None:
+        self.url = httpx.URL(url)
+        self.status_code = status_code
+        self.headers = httpx.Headers(headers or {})
+        self.encoding = "utf-8"
+        self._body = body
+        self._chunk_size = chunk_size
+        self.bytes_yielded = 0
+
+    @property
+    def is_redirect(self) -> bool:
+        return self.status_code in (301, 302, 303, 307, 308) and "location" in self.headers
+
+    async def aiter_bytes(self):
+        for offset in range(0, len(self._body), self._chunk_size):
+            chunk = self._body[offset : offset + self._chunk_size]
+            self.bytes_yielded += len(chunk)
+            yield chunk
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class FakeHttpClient:
+    def __init__(self, responses: dict[str, FakeStreamResponse]) -> None:
+        self._responses = responses
+        self.requested_urls: list[str] = []
+        self.request_headers: list[dict[str, str]] = []
+        self.request_extensions: list[dict[str, str]] = []
+
+    def stream(self, method: str, url: str, **kwargs) -> FakeStreamResponse:
+        url_string = str(url)
+        self.requested_urls.append(url_string)
+        self.request_headers.append(kwargs.get("headers") or {})
+        self.request_extensions.append(kwargs.get("extensions") or {})
+        return self._responses[url_string]
 
 
 def build_url(hostname: str, path: str, params: dict[str, str] | None = None) -> str:
@@ -512,3 +562,125 @@ async def test_expand_url_expands_google_maps_short_links(monkeypatch):
     result = await url_expander.expand_url(short_url)
     assert result.was_expanded is True
     assert result.expanded == destination_url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/",
+        "http://10.1.2.3/",
+        "http://192.168.0.1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://[::1]/",
+        "http://[fe80::1]/",
+        "http://0.0.0.0/",
+    ],
+)
+async def test_rejects_non_global_fetch_targets(url):
+    assert await url_expander._is_safe_fetch_url(url) is False
+
+
+@pytest.mark.asyncio
+async def test_allows_global_fetch_targets():
+    assert await url_expander._is_safe_fetch_url("https://8.8.8.8/resolve") is True
+
+
+@pytest.mark.asyncio
+async def test_rejects_unresolvable_fetch_targets(monkeypatch):
+    def fail_resolution(*args, **kwargs):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr(url_expander.socket, "getaddrinfo", fail_resolution)
+
+    assert await url_expander._is_safe_fetch_url("https://unknown.example/path") is False
+
+
+@pytest.mark.asyncio
+async def test_pins_hostname_fetch_to_resolved_address(monkeypatch):
+    hostname_url = "https://short.example/start"
+    pinned_url = "https://93.184.216.34/start"
+    fake_client = FakeHttpClient(
+        {
+            pinned_url: FakeStreamResponse(
+                pinned_url, headers={"content-type": "text/html; charset=utf-8"}
+            )
+        }
+    )
+    lookups: list[tuple[str, int]] = []
+
+    def fake_getaddrinfo(host, port, **kwargs):
+        lookups.append((host, port))
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr(url_expander.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(url_expander, "get_http_client", lambda: fake_client)
+
+    final_url, canonical_url = await url_expander._fetch_html_canonical(hostname_url, 1.0)
+
+    assert fake_client.requested_urls == [pinned_url]
+    assert fake_client.request_headers[0]["Host"] == "short.example"
+    assert fake_client.request_extensions[0]["sni_hostname"] == "short.example"
+    assert lookups == [("short.example", 443)]
+    assert final_url == hostname_url
+    assert canonical_url is None
+
+
+@pytest.mark.asyncio
+async def test_rejects_redirect_to_blocked_address(monkeypatch):
+    start_url = "https://93.184.216.34/start"
+    fake_client = FakeHttpClient(
+        {
+            start_url: FakeStreamResponse(
+                start_url,
+                status_code=302,
+                headers={"location": "http://127.0.0.1/admin"},
+            )
+        }
+    )
+    monkeypatch.setattr(url_expander, "get_http_client", lambda: fake_client)
+
+    with pytest.raises(ValueError):
+        await url_expander._fetch_html_canonical(start_url, 1.0)
+
+    assert fake_client.requested_urls == [start_url]
+
+
+@pytest.mark.asyncio
+async def test_caps_html_body_size(monkeypatch):
+    start_url = "https://93.184.216.34/big"
+    canonical_url = "https://example.test/resolved"
+    body = (
+        b'<html><head><link rel="canonical" href="'
+        + canonical_url.encode()
+        + b'"></head><body>'
+        + b"x" * (200 * 1024)
+        + b"</body></html>"
+    )
+    response = FakeStreamResponse(
+        start_url,
+        headers={"content-type": "text/html; charset=utf-8"},
+        body=body,
+    )
+    fake_client = FakeHttpClient({start_url: response})
+    monkeypatch.setattr(url_expander, "get_http_client", lambda: fake_client)
+
+    final_url, extracted_canonical = await url_expander._fetch_html_canonical(start_url, 1.0)
+
+    assert final_url == start_url
+    assert extracted_canonical == canonical_url
+    assert response.bytes_yielded == url_expander.MAX_HTML_BYTES
+
+
+@pytest.mark.asyncio
+async def test_expansion_cache_is_bounded():
+    total = url_expander.MAX_EXPANSION_CACHE_ENTRIES + 10
+    for index in range(total):
+        await url_expander._set_cached_expansion(
+            f"https://short.example/{index}",
+            f"https://long.example/{index}",
+        )
+
+    assert len(url_expander._expansion_cache) == url_expander.MAX_EXPANSION_CACHE_ENTRIES
+    assert "https://short.example/0" not in url_expander._expansion_cache
+    assert f"https://short.example/{total - 1}" in url_expander._expansion_cache

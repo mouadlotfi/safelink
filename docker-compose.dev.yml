@@ -15,8 +15,10 @@ services:
 
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      # backend/Dockerfile copies repository-root files (clearurls-rules.json, data.json),
+      # so the build context must be the repository root, matching CI.
+      context: .
+      dockerfile: backend/Dockerfile
     ports:
       - "8000:8000"
     environment:

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel
 
 from ..lib.stats import record_links_cleaned
 from ..lib.url_service import get_cleaned_url
@@ -9,7 +9,7 @@ router = APIRouter()
 
 
 class CleanRequest(BaseModel):
-    url: HttpUrl
+    url: str
 
 
 class CleanResponse(BaseModel):
@@ -37,7 +37,7 @@ async def clean_url_get(url: str = Query(..., description="URL to clean")):
 
 @router.post("/clean", response_model=CleanResponse)
 async def clean_url_post(request: CleanRequest):
-    validated_url = validate_url(str(request.url))
+    validated_url = validate_url(request.url)
     try:
         result = await get_cleaned_url(validated_url)
         await record_links_cleaned()

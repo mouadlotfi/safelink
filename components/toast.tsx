@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
 import clsx from "clsx";
 import { IconCheck, IconCopy } from "./icons";
 
@@ -10,6 +10,7 @@ type Toast = {
   id: string;
   message: string;
   type: ToastType;
+  exiting?: boolean;
 };
 
 type ToastContextValue = {
@@ -18,6 +19,7 @@ type ToastContextValue = {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 const TOAST_DURATION_MS = 3000;
+const EXIT_DURATION_MS = 200;
 
 const createToastId = (): string =>
   typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -26,14 +28,42 @@ const createToastId = (): string =>
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const timersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
 
   const showToast = useCallback((message: string, type: ToastType = "success") => {
     const id = createToastId();
     const nextToast: Toast = { id, message, type };
 
-    setToasts((current) => [...current, nextToast]);
+    setToasts((current) =>
+      [
+        ...current.filter((toast) => !(toast.message === message && toast.type === type)),
+        nextToast,
+      ].slice(-3)
+    );
 
-    window.setTimeout(() => {
+    const schedule = (fn: () => void, delay: number) => {
+      const timer = window.setTimeout(() => {
+        timersRef.current.delete(timer);
+        fn();
+      }, delay);
+      timersRef.current.add(timer);
+    };
+
+    schedule(() => {
+      setToasts((current) =>
+        current.map((toast) => (toast.id === id ? { ...toast, exiting: true } : toast))
+      );
+    }, TOAST_DURATION_MS - EXIT_DURATION_MS);
+
+    schedule(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id));
     }, TOAST_DURATION_MS);
   }, []);
@@ -56,29 +86,39 @@ export function useToast(): ToastContextValue {
 
 function ToastContainer({ toasts }: { toasts: Toast[] }) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex flex-col items-center gap-2 px-4 sm:bottom-6 lg:bottom-6">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-atomic="false"
+      className="toast-stack pointer-events-none fixed inset-x-0 z-50 flex flex-col items-center px-4"
+    >
       {toasts.map((toast) => (
-        <div
-          key={toast.id}
-          className={clsx(
-            "pointer-events-auto glass animate-in slide-in-from-bottom-4 fade-in duration-300 flex items-center gap-3 rounded-2xl px-4 py-3 shadow-2xl backdrop-blur-xl",
-            toast.type === "success" && "border-emerald-500/30 bg-emerald-500/10",
-            toast.type === "error" && "border-red-500/30 bg-red-500/10",
-            toast.type === "info" && "border-blue-500/30 bg-blue-500/10"
-          )}
-        >
-          <div
-            className={clsx(
-              "flex h-8 w-8 items-center justify-center rounded-full",
-              toast.type === "success" && "bg-emerald-500/20 text-emerald-400",
-              toast.type === "error" && "bg-red-500/20 text-red-400",
-              toast.type === "info" && "bg-blue-500/20 text-blue-400"
-            )}
-          >
-            {toast.type === "success" && <IconCheck className="h-4 w-4" />}
-            {toast.type === "info" && <IconCopy className="h-4 w-4" />}
+        <div key={toast.id} className={clsx("toast-row", toast.exiting && "toast-row-exit")}>
+          <div className="toast-row-inner">
+            <div
+              className={clsx(
+                "toast animate-slide-up pointer-events-auto flex items-center gap-3 border bg-[var(--surface)] px-4 py-3",
+                toast.exiting && "toast-exit",
+                toast.type === "success" && "border-[rgba(52,211,153,0.3)]",
+                toast.type === "error" && "border-[rgba(248,113,113,0.3)]",
+                toast.type === "info" && "border-[rgba(59,130,246,0.3)]"
+              )}
+            >
+              <div
+                className={clsx(
+                  "flex h-6 w-6 items-center justify-center border",
+                  toast.type === "success" && "border-[rgba(52,211,153,0.25)] bg-[rgba(52,211,153,0.08)] text-[var(--success)]",
+                  toast.type === "error" && "border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] text-[var(--error)]",
+                  toast.type === "info" && "border-[rgba(59,130,246,0.25)] bg-[rgba(59,130,246,0.08)] text-[var(--accent)]"
+                )}
+              >
+                {toast.type === "success" && <IconCheck className="h-3.5 w-3.5" />}
+                {toast.type === "info" && <IconCopy className="h-3.5 w-3.5" />}
+                {toast.type === "error" && <span className="text-xs leading-none">!</span>}
+              </div>
+              <p className="text-[12px] text-[var(--text)]">{toast.message}</p>
+            </div>
           </div>
-          <p className="text-sm font-medium text-white">{toast.message}</p>
         </div>
       ))}
     </div>

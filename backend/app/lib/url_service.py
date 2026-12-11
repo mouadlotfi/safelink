@@ -8,7 +8,7 @@ from .alternative_frontends import (
     resolve_validated_alternative_frontend,
 )
 from .clearurls import clean_url_with_rules, fetch_clearurls_rules
-from .url_expander import expand_url
+from .url_expander import ExpansionResult, expand_url
 
 
 @dataclass
@@ -34,7 +34,20 @@ async def get_cleaned_url(url: str) -> CleanUrlResult:
     expansion_task = asyncio.create_task(expand_url(url))
     rules_task = asyncio.create_task(fetch_clearurls_rules())
 
-    expansion_result, rules = await asyncio.gather(expansion_task, rules_task)
+    expansion_result, rules = await asyncio.gather(
+        expansion_task, rules_task, return_exceptions=True
+    )
+    if isinstance(rules, BaseException):
+        raise rules
+    if isinstance(expansion_result, BaseException):
+        if not isinstance(expansion_result, Exception):
+            raise expansion_result
+        expansion_result = ExpansionResult(
+            original=url,
+            expanded=url,
+            was_expanded=False,
+        )
+
     effective_url = expansion_result.expanded
 
     cleaned_url = clean_url_with_rules(effective_url, rules)

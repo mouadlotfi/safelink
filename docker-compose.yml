@@ -11,6 +11,9 @@ services:
       SAFELINK_BACKEND_URL: ${SAFELINK_BACKEND_URL:-http://backend:8000}
       NEXT_PUBLIC_WEBSITE_URL: ${NEXT_PUBLIC_WEBSITE_URL:-http://localhost:3044}
       API_KEYS: ${API_KEYS:-}
+      # Only set this when the app runs behind a trusted reverse proxy that sets
+      # X-Forwarded-For; unset keeps all clients in the shared "unknown" bucket.
+      SAFELINK_TRUST_PROXY: ${SAFELINK_TRUST_PROXY:-}
     depends_on:
       backend:
         condition: service_healthy

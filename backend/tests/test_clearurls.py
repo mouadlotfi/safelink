@@ -1,10 +1,44 @@
+import asyncio
+import time
 from urllib.parse import urlencode, urlunparse
 
+import httpx
+
+import app.lib.alternative_frontends as alternative_frontends
+import app.lib.clearurls as clearurls
 from app.lib.clearurls import ClearUrlsProvider, ClearUrlsRuleSet, clean_url_with_rules
 
 
 def build_url(hostname: str, path: str, params: dict[str, str] | None = None) -> str:
     return urlunparse(("https", hostname, path, "", urlencode(params or {}), ""))
+
+
+class _StubResponse:
+    def __init__(self, payload: object) -> None:
+        self.payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> object:
+        return self.payload
+
+
+class _StubClient:
+    def __init__(self, payload: object = None, error: Exception | None = None) -> None:
+        self.payload = payload
+        self.error = error
+        self.calls = 0
+
+    async def get(self, *args: object, **kwargs: object) -> _StubResponse:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return _StubResponse(self.payload)
+
+
+def _unexpected_client() -> None:
+    raise AssertionError("cached data should prevent another fetch")
 
 def test_clean_url_removes_tiktok_share_trackers_after_provider_rules():
     ruleset = ClearUrlsRuleSet(
@@ -216,3 +250,211 @@ def test_clean_url_removes_airbnb_tracking_params():
     url = "https://www.airbnb.com/rooms/12345678?location=Paris&search_mode=regular_search&adults=1&category_tag=sample_tag&check_in=2026-09-04&check_out=2026-09-06&children=0&infants=0&pets=0&photo_id=123456&source_impression_id=sample_impression&previous_page_section_name=1000"
     result = clean_url_with_rules(url, ruleset)
     assert result == "https://www.airbnb.com/rooms/12345678"
+
+
+def test_clean_url_strips_credentials_when_no_provider_matches():
+    url = "https://user:pass@example.test:8443/path?utm_source=sponsor&keep=1#section"
+
+    result = clean_url_with_rules(url, ClearUrlsRuleSet())
+
+    assert result == "https://example.test:8443/path?keep=1#section"
+
+
+def test_clean_url_strips_credentials_when_provider_matches():
+    ruleset = ClearUrlsRuleSet(
+        providers={
+            "example": ClearUrlsProvider(
+                url_pattern=r"^https?:\/\/(?:[a-z0-9-]+\.)*?example\.test",
+                rules=["utm_source"],
+            )
+        }
+    )
+    url = "https://user:pass@example.test/path?utm_source=sponsor&keep=1#section"
+
+    result = clean_url_with_rules(url, ruleset)
+
+    assert result == "https://example.test/path?keep=1#section"
+
+
+def test_clean_url_applies_amazon_raw_rules_and_referral_marketing(monkeypatch):
+    monkeypatch.setattr(clearurls, "_compiled_cache", {})
+    ruleset = ClearUrlsRuleSet(
+        providers={
+            "amazon": ClearUrlsProvider(
+                url_pattern=r"^https?:\/\/(?:[a-z0-9-]+\.)*?amazon(?:\.[a-z]{2,}){1,}",
+                referral_marketing=["tag"],
+                raw_rules=[r"\/ref=[^/?]*"],
+            )
+        }
+    )
+
+    assert (
+        clean_url_with_rules("https://www.amazon.com/dp/B000/ref=sr_1_1?tag=x", ruleset)
+        == "https://www.amazon.com/dp/B000"
+    )
+    assert (
+        clean_url_with_rules(
+            "https://www.amazon.com/dp/B000/ref=sr_1_1?tag=x&keep=1", ruleset
+        )
+        == "https://www.amazon.com/dp/B000?keep=1"
+    )
+
+
+async def test_fetch_clearurls_rules_parses_raw_and_referral_rules(monkeypatch):
+    monkeypatch.setattr(clearurls, "_cached_rules", None)
+    monkeypatch.setattr(clearurls, "_compiled_cache", {})
+    monkeypatch.setattr(clearurls, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(
+        payload={
+            "providers": {
+                "amazon": {
+                    "urlPattern": r"^https?:\/\/(?:[a-z0-9-]+\.)*?amazon(?:\.[a-z]{2,}){1,}",
+                    "referralMarketing": ["tag"],
+                    "rawRules": [r"\/ref=[^/?]*"],
+                }
+            }
+        }
+    )
+    monkeypatch.setattr(clearurls, "get_http_client", lambda: client)
+
+    ruleset = await clearurls.fetch_clearurls_rules(force_refresh=True)
+
+    provider = ruleset.providers["amazon"]
+    assert provider.referral_marketing == ["tag"]
+    assert provider.raw_rules == [r"\/ref=[^/?]*"]
+    assert (
+        clean_url_with_rules("https://www.amazon.com/dp/B000/ref=sr_1_1?tag=x", ruleset)
+        == "https://www.amazon.com/dp/B000"
+    )
+
+
+async def test_fetch_clearurls_rules_returns_cached_data_after_timeout(monkeypatch):
+    cached = ClearUrlsRuleSet(providers={"cached": ClearUrlsProvider(url_pattern=".*")})
+    monkeypatch.setattr(
+        clearurls, "_cached_rules", clearurls.CacheEntry(data=cached, timestamp=0.0)
+    )
+    monkeypatch.setattr(clearurls, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(error=httpx.TimeoutException("timed out"))
+    monkeypatch.setattr(clearurls, "get_http_client", lambda: client)
+
+    started = time.time()
+    first = await clearurls.fetch_clearurls_rules(force_refresh=True)
+
+    assert first is cached
+    assert client.calls == 1
+    assert clearurls._cached_rules is not None
+    assert clearurls._cached_rules.timestamp >= started
+
+    monkeypatch.setattr(clearurls, "get_http_client", _unexpected_client)
+    second = await clearurls.fetch_clearurls_rules()
+
+    assert second is cached
+    assert client.calls == 1
+
+
+async def test_fetch_clearurls_rules_uses_cached_data_on_malformed_provider(
+    monkeypatch,
+):
+    cached = ClearUrlsRuleSet(providers={"cached": ClearUrlsProvider(url_pattern=".*")})
+    monkeypatch.setattr(
+        clearurls,
+        "_cached_rules",
+        clearurls.CacheEntry(
+            data=cached, timestamp=time.time() - clearurls.RULESET_CACHE_TTL_SECONDS - 1
+        ),
+    )
+    monkeypatch.setattr(clearurls, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(payload={"providers": {"broken": "not-a-provider"}})
+    monkeypatch.setattr(clearurls, "get_http_client", lambda: client)
+
+    started = time.time()
+    result = await clearurls.fetch_clearurls_rules()
+
+    assert result is cached
+    assert client.calls == 1
+    assert clearurls._cached_rules is not None
+    assert clearurls._cached_rules.timestamp >= started
+
+
+async def test_fetch_clearurls_rules_uses_bundled_data_on_malformed_payload(
+    monkeypatch,
+):
+    monkeypatch.setattr(clearurls, "_cached_rules", None)
+    monkeypatch.setattr(clearurls, "_compiled_cache", {})
+    monkeypatch.setattr(clearurls, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(payload={"providers": {}})
+    monkeypatch.setattr(clearurls, "get_http_client", lambda: client)
+
+    ruleset = await clearurls.fetch_clearurls_rules(force_refresh=True)
+
+    assert "amazon" in ruleset.providers
+    assert clearurls._cached_rules is not None
+    assert clearurls._cached_rules.data is ruleset
+
+
+async def test_fetch_alternative_dataset_returns_cached_data_after_timeout(
+    monkeypatch,
+):
+    cached = {"invidious": ["https://example.test"]}
+    monkeypatch.setattr(
+        alternative_frontends,
+        "_cached_dataset",
+        alternative_frontends.CacheEntry(data=cached, timestamp=0.0),
+    )
+    monkeypatch.setattr(alternative_frontends, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(error=httpx.TimeoutException("timed out"))
+    monkeypatch.setattr(alternative_frontends, "get_http_client", lambda: client)
+
+    started = time.time()
+    first = await alternative_frontends.fetch_alternative_dataset(force_refresh=True)
+
+    assert first is cached
+    assert client.calls == 1
+    assert alternative_frontends._cached_dataset is not None
+    assert alternative_frontends._cached_dataset.timestamp >= started
+
+    monkeypatch.setattr(alternative_frontends, "get_http_client", _unexpected_client)
+    second = await alternative_frontends.fetch_alternative_dataset()
+
+    assert second is cached
+    assert client.calls == 1
+
+
+async def test_fetch_alternative_dataset_uses_cached_data_on_malformed_payload(
+    monkeypatch,
+):
+    cached = {"invidious": ["https://example.test"]}
+    monkeypatch.setattr(
+        alternative_frontends,
+        "_cached_dataset",
+        alternative_frontends.CacheEntry(
+            data=cached,
+            timestamp=time.time() - alternative_frontends.DATASET_CACHE_TTL_SECONDS - 1,
+        ),
+    )
+    monkeypatch.setattr(alternative_frontends, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(payload=["not", "a", "dataset"])
+    monkeypatch.setattr(alternative_frontends, "get_http_client", lambda: client)
+
+    started = time.time()
+    result = await alternative_frontends.fetch_alternative_dataset()
+
+    assert result is cached
+    assert client.calls == 1
+    assert alternative_frontends._cached_dataset is not None
+    assert alternative_frontends._cached_dataset.timestamp >= started
+
+
+async def test_fetch_alternative_dataset_uses_bundled_data_on_malformed_payload(
+    monkeypatch,
+):
+    monkeypatch.setattr(alternative_frontends, "_cached_dataset", None)
+    monkeypatch.setattr(alternative_frontends, "_fetch_lock", asyncio.Lock())
+    client = _StubClient(payload={})
+    monkeypatch.setattr(alternative_frontends, "get_http_client", lambda: client)
+
+    dataset = await alternative_frontends.fetch_alternative_dataset(force_refresh=True)
+
+    assert "invidious" in dataset
+    assert alternative_frontends._cached_dataset is not None
+    assert alternative_frontends._cached_dataset.data is dataset

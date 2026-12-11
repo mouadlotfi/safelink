@@ -8,21 +8,14 @@ export default function InfoPage() {
   return (
     <div className="space-y-6">
       <header>
-        <div className="mb-3 flex items-center gap-2">
-          <div className="h-1.5 w-1.5 rounded-full bg-blue-500"></div>
-          <span className="text-sm font-medium text-slate-400">Safelink</span>
-        </div>
-        <h1 className="mb-2 text-4xl font-bold tracking-tight text-white sm:text-5xl">
-          Info
-        </h1>
-        <p className="text-lg text-slate-400">
-          Cleaner links, fewer trackers
-        </p>
+        <span className="kicker mb-3">Safelink</span>
+        <h1 className="page-title">Info</h1>
+        <p className="subtitle">Cleaner links, fewer trackers</p>
       </header>
 
       <section className="card p-6">
-        <h2 className="text-xl font-semibold text-white">About Safelink</h2>
-        <p className="mt-3 text-sm text-slate-300">
+        <h2 className="section-title">About Safelink</h2>
+        <p className="mt-3 text-[13px] text-[var(--text-dim)]">
           Safelink removes tracking parameters from the links you share and offers alternative URLs for supported websites.
         </p>
       </section>
@@ -30,15 +23,15 @@ export default function InfoPage() {
       <SearchEngineSetup />
 
       <section className="card p-6">
-        <h3 className="text-lg font-semibold text-white">Links</h3>
-        <ul className="mt-4 grid gap-3 text-sm">
+        <h3 className="section-title">Links</h3>
+        <ul className="mt-4 grid gap-3">
           {socials.map((item) => (
             <li key={item.href}>
               <a
                 href={item.href}
                 target="_blank"
                 rel="noreferrer"
-                className="block rounded-lg border border-[var(--border)] bg-white/5 px-4 py-3 text-blue-400 transition-colors hover:border-blue-500/30 hover:bg-white/10"
+                className="block border border-[var(--border)] bg-[rgba(255,255,255,0.02)] px-4 py-3 text-[11px] uppercase tracking-[2px] text-[var(--accent)] transition-colors hover:border-[rgba(59,130,246,0.34)]"
               >
                 {item.label}
               </a>

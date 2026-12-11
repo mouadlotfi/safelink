@@ -48,6 +48,27 @@ export class BackendRequestError extends Error {
   }
 }
 
+const backendErrorMessage = async (response: Response): Promise<string> => {
+  const fallback = response.statusText || "Backend request failed";
+
+  try {
+    const payload: unknown = await response.json();
+    if (payload && typeof payload === "object") {
+      const { detail, error } = payload as { detail?: unknown; error?: unknown };
+      if (typeof detail === "string" && detail.trim()) {
+        return detail;
+      }
+      if (typeof error === "string" && error.trim()) {
+        return error;
+      }
+    }
+  } catch {
+    // Non-JSON error bodies carry no detail to surface.
+  }
+
+  return fallback;
+};
+
 const fetchBackend = async <T>(path: string, body: { url: string }): Promise<T> => {
   if (!BACKEND_BASE_URL) {
     throw new Error("Missing SAFELINK_BACKEND_URL");
@@ -62,7 +83,7 @@ const fetchBackend = async <T>(path: string, body: { url: string }): Promise<T> 
   });
 
   if (!response.ok) {
-    throw new BackendRequestError(response.status, response.statusText || "Backend request failed");
+    throw new BackendRequestError(response.status, await backendErrorMessage(response));
   }
 
   return (await response.json()) as T;
@@ -80,7 +101,7 @@ const fetchBackendGet = async <T>(path: string): Promise<T> => {
   });
 
   if (!response.ok) {
-    throw new BackendRequestError(response.status, response.statusText || "Backend request failed");
+    throw new BackendRequestError(response.status, await backendErrorMessage(response));
   }
 
   return (await response.json()) as T;

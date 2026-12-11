@@ -4,6 +4,7 @@ import pytest
 
 from app.lib import alternative_frontends, url_service
 from app.lib.alternative_frontends import AlternativeFrontendMatch
+from app.lib.clearurls import ClearUrlsRuleSet
 from app.lib.url_service import CleanUrlResult
 
 
@@ -109,3 +110,43 @@ async def test_tiktok_returns_no_alternative_frontend():
     url = "https://www.tiktok.com/@scout2015/video/6718335390845095173"
     result = await alternative_frontends.resolve_validated_alternative_frontend(url)
     assert result is None
+
+
+@pytest.mark.asyncio
+async def test_cleaned_url_degrades_when_expansion_fails(monkeypatch):
+    url = build_url("vt.tiktok.com", "/opaque_share_id")
+
+    async def failing_expand(expand_url: str):
+        raise RuntimeError("expansion failed")
+
+    async def fake_rules():
+        return ClearUrlsRuleSet()
+
+    monkeypatch.setattr(url_service, "expand_url", failing_expand)
+    monkeypatch.setattr(url_service, "fetch_clearurls_rules", fake_rules)
+
+    result = await url_service.get_cleaned_url(url)
+
+    assert result == CleanUrlResult(
+        original=url,
+        expanded=None,
+        cleaned=url,
+        was_expanded=False,
+    )
+
+
+@pytest.mark.asyncio
+async def test_cleaned_url_reraises_rules_failure(monkeypatch):
+    url = build_url("vt.tiktok.com", "/opaque_share_id")
+
+    async def failing_expand(expand_url: str):
+        raise RuntimeError("expansion failed")
+
+    async def failing_rules():
+        raise RuntimeError("rules failed")
+
+    monkeypatch.setattr(url_service, "expand_url", failing_expand)
+    monkeypatch.setattr(url_service, "fetch_clearurls_rules", failing_rules)
+
+    with pytest.raises(RuntimeError, match="rules failed"):
+        await url_service.get_cleaned_url(url)

@@ -194,6 +194,7 @@ class ClearUrlsProvider:
     rules: list[str] = field(default_factory=list)
     exceptions: list[str] = field(default_factory=list)
     raw_rules: list[str] = field(default_factory=list)
+    referral_marketing: list[str] = field(default_factory=list)
     redirections: list[str] = field(default_factory=list)
     complete_provider_list: list[str] = field(default_factory=list)
 
@@ -203,6 +204,8 @@ class CompiledProvider:
     original: ClearUrlsProvider
     compiled_pattern: re.Pattern[str] | None = None
     compiled_rules: list[re.Pattern[str]] = field(default_factory=list)
+    compiled_referral_marketing: list[re.Pattern[str]] = field(default_factory=list)
+    compiled_raw_rules: list[re.Pattern[str]] = field(default_factory=list)
     compiled_exceptions: list[re.Pattern[str]] = field(default_factory=list)
     compiled_complete_provider_list: list[re.Pattern[str]] = field(default_factory=list)
 
@@ -258,6 +261,12 @@ def _compile_provider(provider: ClearUrlsProvider) -> CompiledProvider:
         compiled_pattern = _compile_pattern(provider.url_pattern, provider.url_pattern_flags)
 
     compiled_rules = [p for r in provider.rules if (p := _compile_pattern(r)) is not None]
+    compiled_referral_marketing = [
+        p for r in provider.referral_marketing if (p := _compile_pattern(r)) is not None
+    ]
+    compiled_raw_rules = [
+        p for r in provider.raw_rules if (p := _compile_pattern(r)) is not None
+    ]
     compiled_exceptions = [p for e in provider.exceptions if (p := _compile_pattern(e)) is not None]
     compiled_complete_provider_list = [
         p for r in provider.complete_provider_list if (p := _compile_pattern(r)) is not None
@@ -267,6 +276,8 @@ def _compile_provider(provider: ClearUrlsProvider) -> CompiledProvider:
         original=provider,
         compiled_pattern=compiled_pattern,
         compiled_rules=compiled_rules,
+        compiled_referral_marketing=compiled_referral_marketing,
+        compiled_raw_rules=compiled_raw_rules,
         compiled_exceptions=compiled_exceptions,
         compiled_complete_provider_list=compiled_complete_provider_list,
     )
@@ -274,19 +285,29 @@ def _compile_provider(provider: ClearUrlsProvider) -> CompiledProvider:
     return compiled
 
 
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
 def _parse_provider(data: dict[str, Any]) -> ClearUrlsProvider:
     complete_provider = data.get("completeProvider")
     complete_provider_list = []
     if isinstance(complete_provider, list):
-        complete_provider_list = complete_provider
+        complete_provider_list = _string_list(complete_provider)
+
+    url_pattern = data.get("urlPattern")
+    url_pattern_flags = data.get("urlPatternFlags")
 
     return ClearUrlsProvider(
-        url_pattern=data.get("urlPattern"),
-        url_pattern_flags=data.get("urlPatternFlags", "i"),
-        rules=data.get("rules", []),
-        exceptions=data.get("exceptions", []),
-        raw_rules=data.get("rawRules", []),
-        redirections=data.get("redirections", []),
+        url_pattern=url_pattern if isinstance(url_pattern, str) else None,
+        url_pattern_flags=url_pattern_flags if isinstance(url_pattern_flags, str) else "i",
+        rules=_string_list(data.get("rules")),
+        exceptions=_string_list(data.get("exceptions")),
+        raw_rules=_string_list(data.get("rawRules")),
+        referral_marketing=_string_list(data.get("referralMarketing")),
+        redirections=_string_list(data.get("redirections")),
         complete_provider_list=complete_provider_list,
     )
 
@@ -295,6 +316,19 @@ def _parse_ruleset(data: dict[str, Any]) -> ClearUrlsRuleSet:
     providers_data = data.get("providers", {})
     providers = {name: _parse_provider(pdata) for name, pdata in providers_data.items()}
     return ClearUrlsRuleSet(version=data.get("version"), providers=providers)
+
+
+def _parse_ruleset_payload(data: Any) -> ClearUrlsRuleSet | None:
+    if not isinstance(data, dict):
+        return None
+    providers_data = data.get("providers")
+    if not isinstance(providers_data, dict) or not providers_data:
+        return None
+    try:
+        ruleset = _parse_ruleset(data)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return ruleset if ruleset.providers else None
 
 
 async def fetch_clearurls_rules(force_refresh: bool = False) -> ClearUrlsRuleSet:
@@ -317,33 +351,41 @@ async def fetch_clearurls_rules(force_refresh: bool = False) -> ClearUrlsRuleSet
         ):
             return _cached_rules.data
 
-        client = get_http_client()
+        ruleset: ClearUrlsRuleSet | None = None
+        failure: Exception | None = None
         try:
+            client = get_http_client()
             response = await client.get(
                 REMOTE_RULESET_URL,
                 headers={"Accept": "application/json", "Cache-Control": "no-cache"},
                 timeout=8.0,
             )
             response.raise_for_status()
-            data = response.json()
+            ruleset = _parse_ruleset_payload(response.json())
+            if ruleset is None:
+                failure = ValueError("received malformed ClearURLs ruleset")
         except (httpx.HTTPError, ValueError) as e:
-            if _cached_rules:
-                logger.warning(f"Failed to fetch fresh rules, using cached version: {e}")
-                return _cached_rules.data
-            data = _load_bundled_rules()
-            if data is None:
-                raise RuntimeError(f"Unable to fetch ClearURLs rules: {e}") from e
+            failure = e
 
-    if not data or "providers" not in data:
-        if _cached_rules:
-            logger.warning("Received malformed data, using cached version")
+        if ruleset is not None:
+            _cached_rules = CacheEntry(data=ruleset, timestamp=time.time())
+            _compiled_cache.clear()
+            return ruleset
+
+        logger.warning(f"Failed to refresh ClearURLs rules, falling back: {failure}")
+
+        if _cached_rules is not None:
+            # Reuse cached rules without retrying the failing remote every request.
+            _cached_rules = CacheEntry(data=_cached_rules.data, timestamp=time.time())
             return _cached_rules.data
-        raise RuntimeError("Received malformed ClearURLs dataset")
 
-    ruleset = _parse_ruleset(data)
-    _cached_rules = CacheEntry(data=ruleset, timestamp=now)
-    _compiled_cache.clear()
-    return ruleset
+        ruleset = _parse_ruleset_payload(_load_bundled_rules())
+        if ruleset is None:
+            raise RuntimeError(f"Unable to load ClearURLs rules: {failure}")
+
+        _cached_rules = CacheEntry(data=ruleset, timestamp=time.time())
+        _compiled_cache.clear()
+        return ruleset
 
 
 def _matches_provider(url: str, provider: CompiledProvider) -> bool:
@@ -402,7 +444,9 @@ def _apply_provider(
         candidate_key = key
         candidate_pair = f"{key}={value}"
 
-        blocked = _matches_any(provider.compiled_rules, candidate_key)
+        blocked = _matches_any(provider.compiled_rules, candidate_key) or _matches_any(
+            provider.compiled_referral_marketing, candidate_key
+        )
         # Rules are key-based patterns — no rule in the ClearURLs dataset
         # contains "=". Testing them against `key=value` pairs makes loose
         # patterns like `(?:%3F)?[a-z]?mc` false-positive on VALUES, e.g. a
@@ -437,7 +481,12 @@ def _apply_provider(
         raw_part for raw_part, key, _ in query_parts if key not in keys_to_delete
     )
     new_parsed = parsed._replace(query=new_query)
-    return urlunparse(new_parsed)
+    result = urlunparse(new_parsed)
+
+    for pattern in provider.compiled_raw_rules:
+        result = pattern.sub("", result)
+
+    return result
 
 
 def _apply_fallback(url: str) -> str:
@@ -510,13 +559,31 @@ def _apply_fallback(url: str) -> str:
     return urlunparse(new_parsed)
 
 
+def _strip_credentials(url: str) -> str:
+    """Remove userinfo from the URL authority, preserving everything else."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return url
+
+    if "@" not in parsed.netloc:
+        return url
+
+    _, _, host_and_port = parsed.netloc.rpartition("@")
+    return urlunparse(parsed._replace(netloc=host_and_port))
+
+
 def clean_url_with_rules(raw: str, ruleset: ClearUrlsRuleSet) -> str:
+    # Strip userinfo up front so host-based provider rules still match URLs
+    # that arrived with credentials.
+    raw = _strip_credentials(raw)
+
     try:
         parsed = urlparse(raw)
         if not parsed.scheme or not parsed.netloc:
-            return raw.strip()
+            return _strip_credentials(raw.strip())
     except Exception:
-        return raw.strip()
+        return _strip_credentials(raw.strip())
 
     matching_providers: list[CompiledProvider] = []
     for provider in ruleset.providers.values():
@@ -525,10 +592,10 @@ def clean_url_with_rules(raw: str, ruleset: ClearUrlsRuleSet) -> str:
             matching_providers.append(compiled)
 
     if not matching_providers:
-        return _apply_fallback(raw)
+        return _strip_credentials(_apply_fallback(raw))
 
     result = raw
     for provider in matching_providers:
         result = _apply_provider(result, provider)
 
-    return _apply_fallback(result)
+    return _strip_credentials(_apply_fallback(result))

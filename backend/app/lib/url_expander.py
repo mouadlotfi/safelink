@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
+import socket
 import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -23,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 EXPANSION_TIMEOUT_SECONDS = 10.0
 EXPANSION_CACHE_TTL_SECONDS = 15 * 60
+MAX_EXPANSION_CACHE_ENTRIES = 1024
+MAX_HTML_BYTES = 64 * 1024
+MAX_EXPANSION_REDIRECTS = 5
 
 REQUEST_HEADERS = {
     "User-Agent": (
@@ -215,22 +220,132 @@ def _is_bare_origin(candidate: str) -> bool:
     return parsed.path in ("", "/")
 
 
-async def _resolve_linkedin_short_link(url: str, timeout: float) -> str | None:
-    client = get_http_client()
+@dataclass(frozen=True)
+class _SafeFetchTarget:
+    url: str
+    request_url: str
+    host_header: str
+    sni_hostname: str | None
+
+
+def _host_header_parts(hostname: str, port: int | None) -> tuple[str, str] | None:
+    if ":" in hostname:
+        header_host = f"[{hostname}]"
+        tls_host = hostname
+    else:
+        try:
+            tls_host = hostname.encode("idna").decode("ascii")
+        except UnicodeError:
+            return None
+        header_host = tls_host
+
+    if port is not None:
+        header_host = f"{header_host}:{port}"
+    return header_host, tls_host
+
+
+async def _resolve_safe_fetch_target(url: str) -> _SafeFetchTarget | None:
     try:
-        response = await client.get(
-            url,
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return None
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        host = parsed.hostname
+    except ValueError:
+        return None
+
+    host_parts = _host_header_parts(host, parsed.port)
+    if host_parts is None:
+        return None
+    host_header, tls_hostname = host_parts
+
+    try:
+        address_info = await asyncio.to_thread(
+            socket.getaddrinfo, host, port, type=socket.SOCK_STREAM
+        )
+    except (OSError, UnicodeError) as e:
+        logger.warning("[URL Expander] Could not resolve host %s: %s", host, e)
+        return None
+
+    if not address_info:
+        return None
+
+    resolved_addresses: list[str] = []
+    for info in address_info:
+        address_string = info[4][0]
+        try:
+            address = ipaddress.ip_address(address_string)
+        except ValueError:
+            return None
+        if not address.is_global:
+            logger.warning(
+                "[URL Expander] Refusing non-global address %s for host %s",
+                address_string,
+                host,
+            )
+            return None
+        resolved_addresses.append(address_string)
+
+    if not resolved_addresses:
+        return None
+
+    # Prefer IPv4 so IPv4-only containers keep working when getaddrinfo
+    # returns both families; an IPv6-only host still falls back to IPv6.
+    resolved_addresses.sort(key=lambda address: ":" in address)
+    resolved_address = resolved_addresses[0]
+
+    request_netloc = f"[{resolved_address}]" if ":" in resolved_address else resolved_address
+    if parsed.port is not None:
+        request_netloc = f"{request_netloc}:{parsed.port}"
+    request_url = urlunparse(parsed._replace(netloc=request_netloc, fragment=""))
+
+    return _SafeFetchTarget(
+        url=url,
+        request_url=request_url,
+        host_header=host_header,
+        sni_hostname=tls_hostname if parsed.scheme == "https" else None,
+    )
+
+
+def _pinned_request_options(target: _SafeFetchTarget) -> tuple[dict[str, str], dict[str, str]]:
+    headers = {**REQUEST_HEADERS, "Host": target.host_header}
+    extensions = (
+        {"sni_hostname": target.sni_hostname} if target.sni_hostname is not None else {}
+    )
+    return headers, extensions
+
+
+async def _is_safe_fetch_url(url: str) -> bool:
+    return await _resolve_safe_fetch_target(url) is not None
+
+
+async def _resolve_linkedin_short_link(url: str, timeout: float) -> str | None:
+    fetch_target = await _resolve_safe_fetch_target(url)
+    if fetch_target is None:
+        logger.warning("[URL Expander] LinkedIn short-link URL is not safe to fetch: %s", url)
+        return None
+    client = get_http_client()
+    headers, extensions = _pinned_request_options(fetch_target)
+    try:
+        async with client.stream(
+            "GET",
+            fetch_target.request_url,
             timeout=timeout,
             follow_redirects=False,
-            headers=REQUEST_HEADERS,
-        )
+            headers=headers,
+            extensions=extensions,
+        ) as response:
+            location = response.headers.get("location")
     except Exception as e:
         logger.warning("[URL Expander] LinkedIn short-link fetch failed: %s", e)
         return None
-    location = response.headers.get("location")
     if not location:
         return None
-    return _normalize_candidate(location, url)
+    target = _normalize_candidate(location, url)
+    if target and not await _is_safe_fetch_url(target):
+        logger.warning("[URL Expander] LinkedIn short-link target is not safe: %s", target)
+        return None
+    return target
 
 
 def _extract_facebook_login_target(candidate: str) -> str | None:
@@ -320,14 +435,6 @@ def _normalize_reddit_output(url: str) -> str:
     return url
 
 
-def _is_reddit_share_link(url: str) -> bool:
-    try:
-        parsed = urlparse(url)
-        return "reddit.com" in parsed.netloc and "/s/" in parsed.path
-    except Exception:
-        return False
-
-
 def _normalize_facebook_output(original_url: str, candidate: str) -> str:
     try:
         original = urlparse(original_url)
@@ -357,35 +464,86 @@ def _normalize_facebook_output(original_url: str, candidate: str) -> str:
 
 
 
+def _is_html_content_type(content_type: str) -> bool:
+    lowered = content_type.lower()
+    return "text/html" in lowered or "application/xhtml" in lowered
+
+
+async def _read_limited_html(response: httpx.Response) -> str:
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        if not chunk:
+            continue
+        remaining = MAX_HTML_BYTES - total
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        total += min(len(chunk), remaining)
+        if total >= MAX_HTML_BYTES:
+            break
+
+    body = b"".join(chunks)
+    return body.decode(response.encoding or "utf-8", errors="replace")
+
+
+async def _fetch_page_with_safe_redirects(
+    client: httpx.AsyncClient, url: str, timeout: float
+) -> tuple[str, int, str, str]:
+    current_url = url
+    for _ in range(MAX_EXPANSION_REDIRECTS + 1):
+        fetch_target = await _resolve_safe_fetch_target(current_url)
+        if fetch_target is None:
+            raise ValueError(f"Refusing to fetch unsafe expansion URL: {current_url}")
+        headers, extensions = _pinned_request_options(fetch_target)
+
+        async with client.stream(
+            "GET",
+            fetch_target.request_url,
+            timeout=timeout,
+            follow_redirects=False,
+            headers=headers,
+            extensions=extensions,
+        ) as response:
+            if response.is_redirect:
+                location = response.headers.get("location")
+                next_url = _normalize_candidate(location or "", current_url)
+                if not next_url:
+                    raise ValueError(
+                        f"Expansion redirect has no usable location: {current_url}"
+                    )
+                current_url = next_url
+                continue
+
+            final_url = current_url
+            content_type = response.headers.get("content-type", "").lower()
+            html_text = ""
+            if _is_html_content_type(content_type):
+                html_text = await _read_limited_html(response)
+            return final_url, response.status_code, content_type, html_text
+
+    raise ValueError(f"Too many redirects while expanding URL: {url}")
+
+
 async def _fetch_html_canonical(url: str, timeout: float) -> tuple[str, str | None]:
 
     client = get_http_client()
-    response = await client.get(
-        url,
-        timeout=timeout,
-        follow_redirects=True,
-        headers=REQUEST_HEADERS,
+    final_url, status_code, content_type, html_text = await _fetch_page_with_safe_redirects(
+        client, url, timeout
     )
-    final_url = str(response.url)
     if _is_unexpanded_facebook_link(urlparse(url)):
         login_target = _extract_facebook_login_target(final_url)
         if login_target:
             return login_target, login_target
-    if response.status_code == 403:
+    if status_code == 403:
         fallback_url = _replace_reddit_host(final_url, "old.reddit.com")
         if fallback_url:
-            response = await client.get(
-                fallback_url,
-                timeout=timeout,
-                follow_redirects=True,
-                headers=REQUEST_HEADERS,
+            final_url, status_code, content_type, html_text = (
+                await _fetch_page_with_safe_redirects(client, fallback_url, timeout)
             )
-            final_url = str(response.url)
-    content_type = response.headers.get("content-type", "").lower()
-    if "text/html" not in content_type and "application/xhtml" not in content_type:
+    if not _is_html_content_type(content_type):
         return _normalize_reddit_output(final_url), None
 
-    html_text = response.text
     extractor = _HeadUrlExtractor()
     extractor.feed(html_text)
 
@@ -446,7 +604,21 @@ async def _get_cached_expansion(url: str) -> str | None:
 
 async def _set_cached_expansion(url: str, expanded: str) -> None:
     async with _cache_lock:
-        _expansion_cache[url] = (expanded, time.time())
+        now = time.time()
+        if url not in _expansion_cache and len(_expansion_cache) >= MAX_EXPANSION_CACHE_ENTRIES:
+            expired_keys = [
+                key
+                for key, (_, timestamp) in _expansion_cache.items()
+                if now - timestamp > EXPANSION_CACHE_TTL_SECONDS
+            ]
+            for key in expired_keys:
+                _expansion_cache.pop(key, None)
+            while len(_expansion_cache) >= MAX_EXPANSION_CACHE_ENTRIES:
+                oldest_key = next(iter(_expansion_cache), None)
+                if oldest_key is None:
+                    break
+                _expansion_cache.pop(oldest_key)
+        _expansion_cache[url] = (expanded, now)
 
 
 async def expand_url(

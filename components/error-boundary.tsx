@@ -39,9 +39,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
       return (
         <div className="card p-6">
           <div className="flex flex-col items-center gap-4 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/10">
+            <div className="flex h-12 w-12 items-center justify-center border border-[rgba(248,113,113,0.25)] bg-[rgba(248,113,113,0.08)] text-[var(--error)]">
               <svg
-                className="h-6 w-6 text-red-400"
+                className="h-6 w-6"
                 fill="none"
                 viewBox="0 0 24 24"
                 stroke="currentColor"
@@ -55,8 +55,8 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               </svg>
             </div>
             <div>
-              <h3 className="text-lg font-medium text-slate-200">Something went wrong</h3>
-              <p className="mt-1 text-sm text-slate-400">
+              <h3 className="text-sm uppercase tracking-[2px] text-[var(--text)]">Something went wrong</h3>
+              <p className="mt-1 text-[12px] text-[var(--text-dim)]">
                 {this.state.error?.message || "An unexpected error occurred"}
               </p>
             </div>

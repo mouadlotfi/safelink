@@ -36,7 +36,7 @@ const nextConfig = {
               "style-src 'self' 'unsafe-inline'",  // unsafe-inline needed for styled-jsx/CSS
               "img-src 'self' data: blob:",
               "font-src 'self'",
-              "connect-src 'self'",
+              "connect-src 'self' http: https:",
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'"

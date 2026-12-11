@@ -96,6 +96,10 @@ backend/app/lib/stats.py (Atomic SQLite counter in safelink_stats.sqlite3)
 > [!NOTE]
 > The browser never connects to the backend. Next.js proxy routes (`/api/*`) validate parameters and enforce rate limits before forwarding to FastAPI.
 
+### Rate limiting and client identity
+
+Unauthenticated requests are limited to 60 requests/minute; requests carrying a valid `x-api-key` get a separate 600 requests/minute limit. By default the unauthenticated bucket is shared (`"unknown"`), because `x-real-ip` and `X-Forwarded-For` are client-controlled and can be rotated to dodge the limit. If Safelink runs behind a reverse proxy or CDN that sets `x-real-ip` or appends the client address to `X-Forwarded-For`, set `SAFELINK_TRUST_PROXY=1` to key the bucket per client IP (`x-real-ip`, else the last `X-Forwarded-For` hop). Leaving it unset is safe but coarse: all unauthenticated clients share one 60 req/min bucket.
+
 ---
 
 ## Project structure
@@ -337,6 +341,7 @@ Work lands directly on `main`; larger features get a branch. `.github/workflows/
 | `SAFELINK_BACKEND_URL` | Frontend | URL of the FastAPI backend service | `http://localhost:8000` |
 | `NEXT_PUBLIC_WEBSITE_URL` | Frontend | Canonical site URL, used in API docs and metadata | `http://localhost:3000` |
 | `API_KEYS` | Frontend | Comma-separated `x-api-key` values that get elevated rate limits | `None` |
+| `SAFELINK_TRUST_PROXY` | Frontend | Set to `1` only when a reverse proxy/CDN sets `x-real-ip` or appends the client to `X-Forwarded-For`; unset means all unkeyed requests share one 60 req/min bucket | `unset` |
 | `SAFELINK_STATS_DB` | Backend | Path to the SQLite statistics database | `backend/safelink_stats.sqlite3` |
 
 ---
