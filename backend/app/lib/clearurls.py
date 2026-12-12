@@ -173,6 +173,7 @@ INSTAGRAM_TRACKER_PARAM_PATTERNS = [
     re.compile(pattern, re.IGNORECASE)
     for pattern in [
         r"^stkn$",
+        r"^gwpx$",
     ]
 ]
 

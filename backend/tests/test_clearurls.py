@@ -210,6 +210,13 @@ def test_clean_url_removes_instagram_share_token():
     assert result == "https://www.instagram.com/p/DdUK3GPREfB/"
 
 
+def test_clean_url_removes_instagram_gwpx_token():
+    ruleset = ClearUrlsRuleSet()
+    url = "https://www.instagram.com/reel/sample_reel_id/?gwpx=sample_share_token"
+    result = clean_url_with_rules(url, ruleset)
+    assert result == "https://www.instagram.com/reel/sample_reel_id/"
+
+
 def test_clean_url_removes_twitter_share_attribution_token():
     ruleset = ClearUrlsRuleSet()
     url = "https://x.com/someuser/status/1234567890?a=sample_share_token&s=20"
