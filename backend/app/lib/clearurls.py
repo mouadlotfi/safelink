@@ -177,6 +177,9 @@ INSTAGRAM_TRACKER_PARAM_PATTERNS = [
     ]
 ]
 
+INSTAGRAM_CONTENT_PATH = re.compile(r"^/(?:p|reel|reels|tv)/", re.IGNORECASE)
+INSTAGRAM_KEEP_PARAMS = {"img_index", "hl"}
+
 # Share-attribution params X appends to share links (?a=...&s=20).
 TWITTER_TRACKER_PARAM_PATTERNS = [
     re.compile(r"^[as]$", re.IGNORECASE),
@@ -503,6 +506,7 @@ def _apply_fallback(url: str) -> str:
     is_booking = hostname == "booking.com" or hostname.endswith(".booking.com")
     is_airbnb = hostname.startswith("airbnb.") or ".airbnb." in hostname
     is_instagram = hostname == "instagram.com" or hostname.endswith(".instagram.com")
+    is_instagram_content = is_instagram and INSTAGRAM_CONTENT_PATH.match(parsed.path)
     is_twitter = hostname in ("x.com", "twitter.com") or hostname.endswith(
         (".x.com", ".twitter.com")
     )
@@ -544,6 +548,8 @@ def _apply_fallback(url: str) -> str:
         elif is_instagram and any(
             pattern.search(key) for pattern in INSTAGRAM_TRACKER_PARAM_PATTERNS
         ):
+            keys_to_delete.add(key)
+        elif is_instagram_content and key not in INSTAGRAM_KEEP_PARAMS:
             keys_to_delete.add(key)
         elif is_twitter and any(
             pattern.search(key) for pattern in TWITTER_TRACKER_PARAM_PATTERNS

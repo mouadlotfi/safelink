@@ -217,6 +217,24 @@ def test_clean_url_removes_instagram_gwpx_token():
     assert result == "https://www.instagram.com/reel/sample_reel_id/"
 
 
+def test_clean_url_removes_rotating_instagram_share_trackers():
+    ruleset = ClearUrlsRuleSet()
+    for key in ("lqvp", "avpt", "cnvx", "fqnt", "knvt", "bqrl"):
+        url = (
+            "https://www.instagram.com/reel/sample_reel_id/"
+            f"?utm_source=ig_web_copy_link&{key}=sample_share_token"
+        )
+        result = clean_url_with_rules(url, ruleset)
+        assert result == "https://www.instagram.com/reel/sample_reel_id/"
+
+
+def test_clean_url_preserves_instagram_carousel_index():
+    ruleset = ClearUrlsRuleSet()
+    url = "https://www.instagram.com/p/sample_post_id/?img_index=2&lqvp=sample_share_token"
+    result = clean_url_with_rules(url, ruleset)
+    assert result == "https://www.instagram.com/p/sample_post_id/?img_index=2"
+
+
 def test_clean_url_removes_twitter_share_attribution_token():
     ruleset = ClearUrlsRuleSet()
     url = "https://x.com/someuser/status/1234567890?a=sample_share_token&s=20"
