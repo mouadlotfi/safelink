@@ -296,20 +296,3 @@ jobs:
         with:
           files: mobile/safelink-${{ steps.mode.outputs.version }}-arm64-v8a.apk
           generate_release_notes: true
-
-      - name: Prune stale debug asset from dev pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.mode.outputs.mode == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release delete-asset dev safelink-dev-debug.apk --yes 2>/dev/null || true
-
-      - name: Publish rolling dev pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: dev
-          name: Dev Build
-          prerelease: true
-          target_commitish: main
-          files: mobile/safelink-dev-*.apk
-          body: "Latest automated build from `main` (`${{ github.sha }}`)."
