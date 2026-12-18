@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { Platform } from "react-native";
 import { Stack, ThemeProvider, useRouter } from "expo-router";
-import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { ShareIntentProvider, useShareIntentContext } from "expo-share-intent";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -13,8 +12,6 @@ export { ErrorBoundary } from "expo-router";
 export const unstable_settings = {
   anchor: "(tabs)",
 };
-
-SplashScreen.preventAutoHideAsync();
 
 function ShareIntentNavigator() {
   const router = useRouter();
@@ -30,10 +27,6 @@ function ShareIntentNavigator() {
 }
 
 export default function RootLayout() {
-  useEffect(() => {
-    void SplashScreen.hideAsync();
-  }, []);
-
   return (
     <SafeAreaProvider>
       <ShareIntentProvider
