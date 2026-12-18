@@ -1,5 +1,5 @@
-# Builds an Obtainium-compatible universal Android APK on version tags (v*)
-# or manual workflow_dispatch runs, and publishes it to GitHub Releases.
+# Builds an Obtainium-compatible Android APK and publishes releases on version
+# tags (v*), mobile-changing main pushes, or manual workflow_dispatch runs.
 
 name: Android APK Release
 
@@ -34,6 +34,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       should_run: ${{ steps.filter.outputs.should_run }}
+      mobile_changed: ${{ steps.filter.outputs.mobile_changed }}
     steps:
       - name: Checkout repository
         if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v')
@@ -43,19 +44,27 @@ jobs:
 
       - name: Evaluate trigger
         id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
         run: |
-          if [ "${{ github.event_name }}" != "push" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+          if [ "$EVENT_NAME" != "push" ] || [[ "$REF" == refs/tags/v* ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "mobile_changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          BEFORE="${{ github.event.before }}"
           if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}" -- mobile/ .github/workflows/android-release.yml)
+            CHANGED=$(git diff --name-only "$BEFORE" "$SHA" -- mobile/ .github/workflows/android-release.yml)
+            MOBILE_CHANGED=$(git diff --name-only "$BEFORE" "$SHA" -- mobile/)
           elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
             CHANGED=$(git diff --name-only HEAD^ HEAD -- mobile/ .github/workflows/android-release.yml)
+            MOBILE_CHANGED=$(git diff --name-only HEAD^ HEAD -- mobile/)
           else
             CHANGED="initial"
+            MOBILE_CHANGED=$(git ls-tree -r --name-only HEAD -- mobile/)
           fi
 
           if [ -n "$CHANGED" ]; then
@@ -63,6 +72,12 @@ jobs:
           else
             echo "No changes in mobile/ or android-release.yml; skipping Android build."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$MOBILE_CHANGED" ]; then
+            echo "mobile_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "mobile_changed=false" >> "$GITHUB_OUTPUT"
           fi
 
   verify-mobile:
@@ -101,7 +116,7 @@ jobs:
 
   build-apk:
     name: Build Android APK (arm64-v8a)
-    needs: [verify-mobile]
+    needs: [check-changes, verify-mobile]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -110,6 +125,91 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Prepare release metadata
+        id: release
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HEAD_SHA: ${{ github.sha }}
+          MOBILE_CHANGED: ${{ needs.check-changes.outputs.mobile_changed }}
+          HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
+          PUBLISH="false"
+          VERSION=""
+          DISPLAY_VERSION=""
+
+          if [ "$EVENT_NAME" = "push" ] && [[ "$REF" == refs/tags/v* ]]; then
+            VERSION="${REF#refs/tags/}"
+            DISPLAY_VERSION="${VERSION#v}"
+            PUBLISH="true"
+          elif [ "$EVENT_NAME" = "push" ] && [ "$MOBILE_CHANGED" = "true" ]; then
+            TAG_LINES=$(git ls-remote --tags origin 'refs/tags/v*')
+            LATEST=""
+            if [ -n "$TAG_LINES" ]; then
+              LATEST=$(printf '%s\n' "$TAG_LINES" | awk '{sub(/^refs\/tags\//, "", $2); if ($2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print $2}' | sort -V | tail -n 1)
+            fi
+
+            if [ -n "$LATEST" ]; then
+              TAG_COMMIT=$(git ls-remote --tags origin "refs/tags/$LATEST" "refs/tags/$LATEST^{}" | awk '{print $1}' | tail -n 1)
+              if [ "$TAG_COMMIT" = "$HEAD_SHA" ]; then
+                echo "Latest tag $LATEST already points at $HEAD_SHA; skipping auto-release."
+              else
+                SEMVER="${LATEST#v}"
+                IFS=. read -r MAJOR MINOR PATCH <<< "$SEMVER"
+                VERSION="v${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+                DISPLAY_VERSION="${VERSION#v}"
+                PUBLISH="true"
+              fi
+            else
+              VERSION="v1.0.0"
+              DISPLAY_VERSION="1.0.0"
+              PUBLISH="true"
+            fi
+
+            if [ "$PUBLISH" = "true" ] && [ "$HAS_KEYSTORE" != "true" ]; then
+              echo "::error::Missing KEYSTORE_BASE64 secret; cannot auto-publish Android release from main. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEYSTORE_ALIAS, and KEYSTORE_KEY_PASSWORD in repository secrets."
+              exit 1
+            fi
+          fi
+
+          if [ "$PUBLISH" = "true" ]; then
+            if [ ! -f CHANGELOG.md ]; then
+              echo "::error::mobile/CHANGELOG.md not found; cannot publish release ${DISPLAY_VERSION}."
+              exit 1
+            fi
+            if ! awk -v ver="$DISPLAY_VERSION" '
+              { line = $0; sub(/\r$/, "", line) }
+              line == "## " ver { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+              END { if (!found) exit 1 }
+            ' CHANGELOG.md > "${RUNNER_TEMP}/release_section.md"; then
+              echo "::error::CHANGELOG.md is missing the exact '## ${DISPLAY_VERSION}' section."
+              exit 1
+            fi
+            if ! grep -q '[^[:space:]]' "${RUNNER_TEMP}/release_section.md"; then
+              echo "::error::CHANGELOG.md section '## ${DISPLAY_VERSION}' has no content."
+              exit 1
+            fi
+
+            sed -i 's/^### /## /' "${RUNNER_TEMP}/release_section.md"
+
+            {
+              cat "${RUNNER_TEMP}/release_section.md"
+              echo ""
+              echo "## Install"
+              echo ""
+              echo "- Download the Android APK: \`safelink-${VERSION}-arm64-v8a.apk\`"
+              echo "- Install with Obtainium: https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/mouadlotfi/safelink"
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/commits/${VERSION}"
+            } > "${RUNNER_TEMP}/release_notes.md"
+          fi
+
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "display_version=$DISPLAY_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -146,6 +246,7 @@ jobs:
         id: mode
         env:
           HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             MODE="${{ inputs.build_type }}"
@@ -167,6 +268,9 @@ jobs:
             VERSION="dev-$(git rev-parse --short HEAD)"
           elif [[ "${{ github.ref }}" != refs/tags/v* ]]; then
             VERSION="dev"
+          fi
+          if [ -n "$RELEASE_VERSION" ]; then
+            VERSION="$RELEASE_VERSION"
           fi
 
           echo "mode=$MODE" >> "$GITHUB_OUTPUT"
@@ -291,8 +395,12 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release for Obtainium
-        if: startsWith(github.ref, 'refs/tags/v') && steps.mode.outputs.mode == 'release'
+        if: steps.release.outputs.publish == 'true' && steps.mode.outputs.mode == 'release'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: "Safelink ${{ steps.release.outputs.display_version }}"
+          body_path: ${{ runner.temp }}/release_notes.md
           files: mobile/safelink-${{ steps.mode.outputs.version }}-arm64-v8a.apk
-          generate_release_notes: true
+          prerelease: false

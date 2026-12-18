@@ -46,7 +46,10 @@ Run the **Android APK Release** workflow manually from the GitHub **Actions** ta
 
 ## Obtainium Auto-Update Setup (Sideloading)
 
-The `.github/workflows/android-release.yml` workflow publishes a single `arm64-v8a` APK (`safelink-vX.Y.Z-arm64-v8a.apk`) to GitHub Releases whenever you push a semantic version tag (`v1.0.0`, `v1.0.1`, ...). It automatically syncs `expo.version` and `expo.android.versionCode` from the tag and verifies the APK signature before publishing.
+The `.github/workflows/android-release.yml` workflow builds a single `arm64-v8a` APK (`safelink-vX.Y.Z-arm64-v8a.apk`), syncs `expo.version` and `expo.android.versionCode`, and verifies the APK signature before publishing.
+
+- **Automatic patch releases**: Pushing to `main` with changes under `mobile/` publishes the next patch version (e.g. `v1.0.0` → `v1.0.1`) as a GitHub Release titled `Safelink X.Y.Z`, with notes from the matching `## X.Y.Z` section of `mobile/CHANGELOG.md`. Add that changelog entry before pushing — the release fails if it is missing.
+- **Explicit releases**: Push a `vX.Y.Z` tag (`v1.0.0`, `v1.1.0`, ...) for minor/major or specific versions, with a matching `## X.Y.Z` section in `mobile/CHANGELOG.md` too. Pushes that only change backend or docs are skipped; workflow-only changes build only the Actions artifact. Manual `workflow_dispatch` runs also build only the Actions artifact (debug or release) and do not publish a GitHub Release.
 
 ### One-Time Signing Keystore Setup
 
@@ -82,7 +85,7 @@ Add these 4 repository secrets in **GitHub → Settings → Secrets and variable
 | `KEYSTORE_ALIAS` | `safelink` |
 | `KEYSTORE_KEY_PASSWORD` | Key password you entered |
 
-Then tag and push a release:
+Then either push a `mobile/` change to `main` (automatic patch release) or tag and push an explicit version:
 
 ```bash
 git tag v1.0.0
