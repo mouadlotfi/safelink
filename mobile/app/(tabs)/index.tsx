@@ -13,7 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { LinksCleanedCounter } from "@/components/LinksCleanedCounter";
 import { UrlProcessor } from "@/components/UrlProcessor";
 import { APP_EVENTS, emitEvent } from "@/lib/events";
-import { colors, layout } from "@/lib/theme";
+import { colors, layout, monoFontFamily } from "@/lib/theme";
 
 export default function CleanScreen() {
   const [refreshing, setRefreshing] = useState(false);
@@ -108,47 +108,59 @@ const styles = StyleSheet.create({
   eyebrowRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
     marginBottom: 12,
   },
   eyebrowDot: {
     width: 6,
     height: 6,
-    borderRadius: 3,
     backgroundColor: colors.accent.primary,
+    shadowColor: colors.accent.primary,
+    shadowOpacity: 0.6,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
   },
   eyebrowText: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.text.muted,
   },
   title: {
-    fontSize: 36,
-    fontWeight: "700",
-    color: colors.text.white,
-    letterSpacing: -0.9,
-    marginBottom: 8,
+    fontFamily: monoFontFamily,
+    fontSize: 30,
+    textTransform: "uppercase",
+    color: colors.text.primary,
+    letterSpacing: -0.5,
+    lineHeight: 38,
+    marginBottom: 10,
   },
   subtitle: {
-    fontSize: 17,
-    lineHeight: 24,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    lineHeight: 21,
     color: colors.text.muted,
+    maxWidth: 460,
   },
   footerCard: {
     backgroundColor: colors.bg.secondary,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 16,
     padding: 20,
     gap: 8,
   },
   footerTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: colors.text.secondary,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.primary,
   },
   footerText: {
-    fontSize: 14,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
     lineHeight: 21,
     color: colors.text.muted,
   },

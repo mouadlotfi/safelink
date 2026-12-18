@@ -20,9 +20,12 @@ import { APP_EVENTS, emitEvent } from "@/lib/events";
 import { openSafeUrl, triggerHaptic } from "@/lib/native";
 import {
   DEFAULT_API_BASE_URL,
+  ensurePersonalCountSeeded,
+  readPersonalCleanedCount,
   readSettings,
   resetSettings,
   saveSettings,
+  type StatsSource,
 } from "@/lib/settings";
 import { colors, layout, monoFontFamily } from "@/lib/theme";
 
@@ -32,26 +35,45 @@ export default function InfoScreen() {
   const { showToast } = useToast();
   const [serverUrl, setServerUrl] = useState(DEFAULT_API_BASE_URL);
   const [apiKey, setApiKey] = useState("");
+  const [statsSource, setStatsSource] = useState<StatsSource>("global");
+  const [personalCount, setPersonalCount] = useState(0);
   const [saving, setSaving] = useState(false);
 
   const appVersion = Constants.expoConfig?.version ?? "1.0.0";
 
   useEffect(() => {
-    void readSettings().then((settings) => {
+    void (async () => {
+      const settings = await readSettings();
       setServerUrl(settings.apiBaseUrl);
       setApiKey(settings.apiKey);
-    });
+      setStatsSource(settings.statsSource);
+      setPersonalCount(
+        settings.statsSource === "personal"
+          ? await ensurePersonalCountSeeded()
+          : await readPersonalCleanedCount()
+      );
+    })();
   }, []);
 
   const handleSaveSettings = useCallback(async () => {
     setSaving(true);
     try {
-      const saved = await saveSettings({ apiBaseUrl: serverUrl, apiKey });
+      const saved = await saveSettings({
+        apiBaseUrl: serverUrl,
+        apiKey,
+        statsSource,
+      });
       setServerUrl(saved.apiBaseUrl);
       setApiKey(saved.apiKey);
+      setStatsSource(saved.statsSource);
+      setPersonalCount(
+        saved.statsSource === "personal"
+          ? await ensurePersonalCountSeeded()
+          : await readPersonalCleanedCount()
+      );
       emitEvent(APP_EVENTS.STATS_UPDATED);
       await triggerHaptic("success");
-      showToast("Server settings saved", "success");
+      showToast("Settings saved", "success");
     } catch (error) {
       showToast(
         error instanceof Error ? error.message : "Invalid settings",
@@ -60,16 +82,25 @@ export default function InfoScreen() {
     } finally {
       setSaving(false);
     }
-  }, [apiKey, serverUrl, showToast]);
+  }, [apiKey, serverUrl, showToast, statsSource]);
 
   const handleResetSettings = useCallback(async () => {
     const defaults = await resetSettings();
     setServerUrl(defaults.apiBaseUrl);
     setApiKey(defaults.apiKey);
+    setStatsSource(defaults.statsSource);
+    setPersonalCount(await readPersonalCleanedCount());
     emitEvent(APP_EVENTS.STATS_UPDATED);
     await triggerHaptic("light");
-    showToast("Reset to default Safelink server", "info");
+    showToast("Reset to defaults", "info");
   }, [showToast]);
+
+  const handleSelectStatsSource = useCallback(async (source: StatsSource) => {
+    setStatsSource(source);
+    if (source === "personal") {
+      setPersonalCount(await ensurePersonalCountSeeded());
+    }
+  }, []);
 
   const handleOpenLink = useCallback(
     async (url: string) => {
@@ -123,9 +154,9 @@ export default function InfoScreen() {
           </Text>
         </View>
 
-        {/* Server Settings */}
+        {/* Settings */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Server Connection</Text>
+          <Text style={styles.cardTitle}>Settings</Text>
           <Text style={styles.bodyText}>
             Connects directly to your Safelink instance. Override this if you
             self-host on a different domain.
@@ -140,7 +171,7 @@ export default function InfoScreen() {
               autoCorrect={false}
               keyboardType="url"
               placeholder={DEFAULT_API_BASE_URL}
-              placeholderTextColor="rgba(148, 163, 184, 0.5)"
+              placeholderTextColor="rgba(241, 245, 249, 0.43)"
               style={styles.input}
             />
           </View>
@@ -154,9 +185,69 @@ export default function InfoScreen() {
               autoCorrect={false}
               secureTextEntry
               placeholder="x-api-key for higher rate limits"
-              placeholderTextColor="rgba(148, 163, 184, 0.5)"
+              placeholderTextColor="rgba(241, 245, 249, 0.43)"
               style={styles.input}
             />
+          </View>
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>Links cleaned</Text>
+
+            <Pressable
+              onPress={() => void handleSelectStatsSource("global")}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: statsSource === "global" }}
+              style={({ pressed }) => [
+                styles.optionRow,
+                statsSource === "global" && styles.optionRowActive,
+                pressed && styles.optionRowPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.radio,
+                  statsSource === "global" && styles.radioActive,
+                ]}
+              >
+                {statsSource === "global" && <View style={styles.radioDot} />}
+              </View>
+              <View style={styles.optionText}>
+                <Text style={styles.optionTitle}>Global</Text>
+                <Text style={styles.optionDescription}>
+                  Use the selected server’s site-wide count.
+                </Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              onPress={() => void handleSelectStatsSource("personal")}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: statsSource === "personal" }}
+              style={({ pressed }) => [
+                styles.optionRow,
+                statsSource === "personal" && styles.optionRowActive,
+                pressed && styles.optionRowPressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.radio,
+                  statsSource === "personal" && styles.radioActive,
+                ]}
+              >
+                {statsSource === "personal" && <View style={styles.radioDot} />}
+              </View>
+              <View style={styles.optionText}>
+                <Text style={styles.optionTitle}>Mine</Text>
+                <Text style={styles.optionDescription}>
+                  Count links cleaned by this device.
+                </Text>
+              </View>
+            </Pressable>
+
+            <Text style={styles.helperText}>
+              Your current count: {personalCount}
+            </Text>
           </View>
 
           <View style={styles.buttonRow}>
@@ -243,38 +334,52 @@ const styles = StyleSheet.create({
   eyebrowRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
     marginBottom: 12,
   },
   eyebrowDot: {
     width: 6,
     height: 6,
-    borderRadius: 3,
     backgroundColor: colors.accent.primary,
+    shadowColor: colors.accent.primary,
+    shadowOpacity: 0.6,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
   },
   eyebrowText: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.text.muted,
   },
   title: {
-    fontSize: 36,
-    fontWeight: "700",
-    color: colors.text.white,
-    letterSpacing: -0.9,
-    marginBottom: 8,
+    fontFamily: monoFontFamily,
+    fontSize: 30,
+    textTransform: "uppercase",
+    color: colors.text.primary,
+    letterSpacing: -0.5,
+    lineHeight: 38,
+    marginBottom: 10,
   },
   subtitle: {
-    fontSize: 17,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    lineHeight: 21,
     color: colors.text.muted,
   },
   card: {
     backgroundColor: colors.bg.secondary,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 16,
     padding: 20,
     gap: 12,
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 4,
   },
   cardTitleRow: {
     flexDirection: "row",
@@ -282,75 +387,144 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardTitle: {
-    fontSize: 18,
-    fontWeight: "600",
-    color: colors.text.white,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.primary,
   },
   bodyText: {
-    fontSize: 14,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
     lineHeight: 21,
-    color: colors.text.label,
+    color: colors.text.muted,
   },
   boldText: {
     fontWeight: "700",
-    color: colors.text.white,
+    color: colors.text.primary,
   },
   fieldGroup: {
-    gap: 6,
+    gap: 8,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.text.muted,
   },
   input: {
-    backgroundColor: colors.bg.secondary,
+    backgroundColor: colors.bg.input,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     fontFamily: monoFontFamily,
     fontSize: 13,
     color: colors.text.primary,
   },
+  optionRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: colors.border.default,
+    backgroundColor: colors.bg.input,
+  },
+  optionRowActive: {
+    borderColor: colors.border.active,
+    backgroundColor: colors.accent.tint,
+  },
+  optionRowPressed: {
+    backgroundColor: colors.bg.subtleHover,
+  },
+  radio: {
+    width: 14,
+    height: 14,
+    marginTop: 2,
+    borderWidth: 1,
+    borderColor: colors.border.default,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioActive: {
+    borderColor: colors.accent.primary,
+  },
+  radioDot: {
+    width: 6,
+    height: 6,
+    backgroundColor: colors.accent.primary,
+  },
+  optionText: {
+    flex: 1,
+    gap: 4,
+  },
+  optionTitle: {
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.primary,
+  },
+  optionDescription: {
+    fontFamily: monoFontFamily,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.text.muted,
+  },
+  helperText: {
+    fontFamily: monoFontFamily,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.text.muted,
+  },
   buttonRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 8,
     marginTop: 4,
   },
   btnPrimary: {
-    backgroundColor: colors.accent.primary,
-    borderRadius: 10,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    backgroundColor: colors.accent.hover,
+    borderWidth: 1,
+    borderColor: colors.accent.hover,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   btnPrimaryPressed: {
-    backgroundColor: colors.accent.hover,
+    backgroundColor: colors.accent.pressed,
+    borderColor: colors.accent.pressed,
+    transform: [{ scale: 0.98 }],
   },
   btnPrimaryText: {
     color: colors.text.white,
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
   },
   btnSecondary: {
-    borderRadius: 10,
     borderWidth: 1,
     borderColor: colors.border.default,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   btnSecondaryPressed: {
     backgroundColor: colors.bg.subtle,
-    borderColor: colors.border.strong,
+    borderColor: colors.border.accentHover,
+    transform: [{ scale: 0.98 }],
   },
   btnSecondaryText: {
     color: colors.text.label,
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
   },
   btnDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
   linkRow: {
     flexDirection: "row",
@@ -358,14 +532,13 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: 10,
     borderWidth: 1,
     borderColor: colors.border.default,
-    backgroundColor: colors.bg.subtle,
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
   },
   linkRowPressed: {
     backgroundColor: colors.bg.subtleHover,
-    borderColor: colors.border.accent,
+    borderColor: colors.border.accentHover,
   },
   linkRowLeft: {
     flexDirection: "row",
@@ -373,13 +546,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   linkLabel: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: colors.accent.light,
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.accent.primary,
   },
   versionText: {
+    fontFamily: monoFontFamily,
     fontSize: 12,
-    color: colors.text.dim,
+    color: colors.text.muted,
     marginTop: 2,
   },
 });

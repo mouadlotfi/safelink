@@ -16,6 +16,10 @@
 </p>
 
 <p align="center">
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/mouadlotfi/safelink"><img src="public/obtainium-badge.png" alt="Get it on Obtainium" height="64" /></a>
+</p>
+
+<p align="center">
   <strong>Status:</strong> actively maintained; hosted instance and self-hosting supported
 </p>
 

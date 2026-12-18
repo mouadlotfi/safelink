@@ -2,6 +2,8 @@
 
 Expo (React Native) Android client for [Safelink](https://safelink.mouadlotfi.com).
 
+[<img src="../public/obtainium-badge.png" alt="Get it on Obtainium" height="64" />](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/mouadlotfi/safelink)
+
 ## Features
 
 - **Clean URLs & Freeform Text**: Strips tracking parameters (`utm_*`, `fbclid`, `si`, etc.) and expands shortened links.

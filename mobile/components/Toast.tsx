@@ -8,7 +8,7 @@ import React, {
 } from "react";
 import { Animated, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { colors } from "@/lib/theme";
+import { colors, monoFontFamily } from "@/lib/theme";
 import { IconCheck, IconCopy, IconX } from "./Icons";
 
 export type ToastType = "success" | "error" | "info";
@@ -29,25 +29,22 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 
 const paletteByType: Record<
   ToastType,
-  { color: string; bg: string; iconBg: string; border: string }
+  { color: string; iconBg: string; border: string }
 > = {
   success: {
     color: colors.status.success,
-    bg: "rgba(16, 185, 129, 0.14)",
     iconBg: colors.status.successIconBg,
     border: colors.border.success,
   },
   error: {
     color: colors.status.error,
-    bg: "rgba(239, 68, 68, 0.14)",
-    iconBg: "rgba(239, 68, 68, 0.2)",
-    border: colors.border.dangerButton,
+    iconBg: "rgba(248, 113, 113, 0.08)",
+    border: "rgba(248, 113, 113, 0.3)",
   },
   info: {
     color: colors.status.info,
-    bg: "rgba(59, 130, 246, 0.14)",
     iconBg: colors.status.infoIconBg,
-    border: colors.border.accent,
+    border: "rgba(59, 130, 246, 0.3)",
   },
 };
 
@@ -83,13 +80,17 @@ function ToastBubble({
         styles.toastCard,
         {
           borderColor: palette.border,
-          backgroundColor: "#121418",
           opacity,
           transform: [{ translateY }],
         },
       ]}
     >
-      <View style={[styles.iconWrap, { backgroundColor: palette.iconBg }]}>
+      <View
+        style={[
+          styles.iconWrap,
+          { backgroundColor: palette.iconBg, borderColor: palette.border },
+        ]}
+      >
         {item.type === "success" && (
           <IconCheck size={16} color={palette.color} />
         )}
@@ -106,7 +107,7 @@ function ToastBubble({
   );
 }
 
-/** Provides floating toast notifications matching Safelink web's pill styling. */
+/** Provides floating toast notifications matching Safelink web's square styling. */
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const insets = useSafeAreaInsets();
@@ -188,7 +189,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    borderRadius: 16,
+    backgroundColor: colors.bg.secondary,
     borderWidth: 1,
     shadowColor: "#000",
     shadowOpacity: 0.55,
@@ -197,17 +198,17 @@ const styles = StyleSheet.create({
     elevation: 12,
   },
   iconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 24,
+    height: 24,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
   toastText: {
     flex: 1,
-    color: colors.text.white,
-    fontSize: 14,
-    fontWeight: "500",
-    lineHeight: 19,
+    color: colors.text.primary,
+    fontFamily: monoFontFamily,
+    fontSize: 12,
+    lineHeight: 18,
   },
 });

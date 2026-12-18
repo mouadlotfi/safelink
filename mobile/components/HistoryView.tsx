@@ -177,7 +177,7 @@ export function HistoryView() {
       {/* Activity card */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Your cleaning activity</Text>
-        {topDomains.length > 0 && (
+        {topDomains.length > 0 ? (
           <View style={styles.domainPills}>
             {topDomains.map((stat) => (
               <View key={stat.domain} style={styles.domainPill}>
@@ -186,6 +186,10 @@ export function HistoryView() {
               </View>
             ))}
           </View>
+        ) : (
+          <Text style={styles.emptyActivityText}>
+            No activity recorded on this device yet.
+          </Text>
         )}
       </View>
 
@@ -284,28 +288,32 @@ export function HistoryView() {
             </View>
           </View>
 
-          <View style={styles.urlBlock}>
-            <Text style={styles.fieldLabel}>Original</Text>
-            <Text selectable style={styles.originalUrl}>
-              {item.originalUrl}
-            </Text>
-          </View>
-
-          <View style={styles.urlBlock}>
-            <Text style={styles.fieldLabel}>Cleaned</Text>
-            <Pressable onPress={() => void handleOpen(item.cleanedUrl)}>
-              <Text style={styles.linkUrl}>{item.cleanedUrl}</Text>
-            </Pressable>
-          </View>
-
-          {item.alternativeFrontend ? (
+          <View style={styles.entryBody}>
             <View style={styles.urlBlock}>
-              <Text style={styles.fieldLabel}>Alternative</Text>
-              <Pressable onPress={() => void handleOpen(item.alternativeFrontend!)}>
-                <Text style={styles.linkUrl}>{item.alternativeFrontend}</Text>
+              <Text style={styles.fieldLabel}>Original</Text>
+              <Text selectable style={styles.originalUrl}>
+                {item.originalUrl}
+              </Text>
+            </View>
+
+            <View style={styles.urlBlock}>
+              <Text style={styles.fieldLabel}>Cleaned</Text>
+              <Pressable onPress={() => void handleOpen(item.cleanedUrl)}>
+                <Text style={styles.linkUrl}>{item.cleanedUrl}</Text>
               </Pressable>
             </View>
-          ) : null}
+
+            {item.alternativeFrontend ? (
+              <View style={styles.urlBlock}>
+                <Text style={styles.fieldLabel}>Alternative</Text>
+                <Pressable
+                  onPress={() => void handleOpen(item.alternativeFrontend!)}
+                >
+                  <Text style={styles.linkUrl}>{item.alternativeFrontend}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
         </View>
       )}
     />
@@ -331,73 +339,98 @@ const styles = StyleSheet.create({
   eyebrowRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
     marginBottom: 12,
   },
   eyebrowDot: {
     width: 6,
     height: 6,
-    borderRadius: 3,
     backgroundColor: colors.accent.primary,
+    shadowColor: colors.accent.primary,
+    shadowOpacity: 0.6,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 4,
   },
   eyebrowText: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.text.muted,
   },
   pageTitle: {
-    fontSize: 36,
-    fontWeight: "700",
-    color: colors.text.white,
-    letterSpacing: -0.9,
-    marginBottom: 8,
+    fontFamily: monoFontFamily,
+    fontSize: 30,
+    textTransform: "uppercase",
+    color: colors.text.primary,
+    letterSpacing: -0.5,
+    lineHeight: 38,
+    marginBottom: 10,
   },
   pageSubtitle: {
-    fontSize: 17,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    lineHeight: 21,
     color: colors.text.muted,
   },
   card: {
     backgroundColor: colors.bg.secondary,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 16,
     padding: 20,
     gap: 14,
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 4,
   },
   cardTitle: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: colors.text.label,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.muted,
+  },
+  emptyActivityText: {
+    fontFamily: monoFontFamily,
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.text.muted,
   },
   domainPills: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
+    gap: 8,
   },
   domainPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderWidth: 1,
     borderColor: colors.border.default,
-    backgroundColor: colors.bg.subtle,
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
   },
   domainText: {
-    fontSize: 11,
-    fontWeight: "500",
-    color: colors.text.label,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: colors.text.muted,
   },
   domainCount: {
-    fontSize: 11,
-    color: colors.text.dim,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    color: colors.text.muted,
   },
   bodyText: {
-    fontSize: 14,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
     lineHeight: 21,
-    color: colors.text.label,
+    color: colors.text.muted,
   },
   toolbarRow: {
     flexDirection: "row",
@@ -408,53 +441,57 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderWidth: 1,
     borderColor: colors.border.default,
-    backgroundColor: "transparent",
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
   },
   btnPressed: {
     backgroundColor: colors.bg.subtle,
-    borderColor: colors.border.strong,
+    borderColor: colors.border.accentHover,
+    transform: [{ scale: 0.98 }],
   },
   btnSecondaryText: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: colors.text.primary,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.label,
   },
   btnDanger: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderWidth: 1,
     borderColor: colors.border.dangerButton,
     backgroundColor: colors.status.errorBtnBg,
   },
   btnDangerPressed: {
-    backgroundColor: "rgba(239, 68, 68, 0.2)",
+    backgroundColor: "rgba(248, 113, 113, 0.12)",
+    borderColor: "rgba(248, 113, 113, 0.5)",
+    transform: [{ scale: 0.98 }],
   },
   btnDangerText: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.status.error,
   },
   btnDisabled: {
     opacity: 0.4,
   },
   separator: {
-    height: 14,
+    height: 16,
   },
   entryCard: {
-    backgroundColor: colors.bg.secondary,
+    backgroundColor: colors.bg.subtle,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 12,
-    padding: 18,
+    padding: 20,
     gap: 12,
   },
   entryMetaRow: {
@@ -465,7 +502,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   timestamp: {
-    fontSize: 12,
+    fontFamily: monoFontFamily,
+    fontSize: 11,
     color: colors.text.muted,
   },
   entryMetaRight: {
@@ -474,30 +512,42 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   localLabel: {
-    fontSize: 11,
-    color: colors.text.dim,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: colors.text.muted,
   },
   iconBtn: {
     padding: 3,
+  },
+  entryBody: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border.default,
+    borderStyle: "dashed",
+    paddingTop: 12,
+    gap: 12,
   },
   urlBlock: {
     gap: 4,
   },
   fieldLabel: {
-    fontSize: 12,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 1,
+    textTransform: "uppercase",
     color: colors.text.dim,
   },
   originalUrl: {
     fontFamily: monoFontFamily,
     fontSize: 12,
-    lineHeight: 18,
-    color: colors.text.secondary,
+    lineHeight: 19,
+    color: colors.text.muted,
   },
   linkUrl: {
     fontFamily: monoFontFamily,
     fontSize: 12,
-    lineHeight: 18,
-    color: colors.accent.light,
+    lineHeight: 19,
+    color: colors.accent.primary,
   },
 });

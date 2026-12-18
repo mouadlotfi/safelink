@@ -1,6 +1,6 @@
 import { Link, Stack } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
-import { colors } from "@/lib/theme";
+import { colors, monoFontFamily } from "@/lib/theme";
 
 export default function NotFoundScreen() {
   return (
@@ -25,22 +25,25 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   title: {
-    fontSize: 18,
-    fontWeight: "600",
+    fontFamily: monoFontFamily,
+    fontSize: 14,
+    letterSpacing: 1,
+    textTransform: "uppercase",
     color: colors.text.primary,
   },
   link: {
     marginTop: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
     backgroundColor: colors.accent.tint,
     borderWidth: 1,
     borderColor: colors.border.accent,
   },
   linkText: {
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.accent.light,
   },
 });

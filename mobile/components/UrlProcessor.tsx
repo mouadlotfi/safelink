@@ -16,6 +16,7 @@ import {
 } from "@/lib/api-client";
 import { APP_EVENTS, emitEvent } from "@/lib/events";
 import { appendHistoryBatch } from "@/lib/history";
+import { incrementPersonalCleanedCount } from "@/lib/settings";
 import {
   copyToClipboard,
   openSafeUrl,
@@ -329,6 +330,7 @@ export function UrlProcessor() {
         setAltFrontend(match);
 
         if (cleanedResults.length > 0) {
+          await incrementPersonalCleanedCount(cleanedResults.length);
           setInput("");
           await triggerHaptic("success");
         }
@@ -438,8 +440,24 @@ export function UrlProcessor() {
     <View style={styles.stack}>
       {/* Input Card */}
       <View style={styles.card}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.corner,
+            styles.cornerTopLeft,
+            focused && styles.cornerActive,
+          ]}
+        />
+        <View
+          pointerEvents="none"
+          style={[
+            styles.corner,
+            styles.cornerBottomRight,
+            focused && styles.cornerActive,
+          ]}
+        />
         <View style={styles.cardHeaderRow}>
-          <Text style={styles.sectionLabel}>
+          <Text style={styles.label}>
             {mode === "text" ? "Paste text" : "Enter URLs"}
           </Text>
 
@@ -459,7 +477,11 @@ export function UrlProcessor() {
             </Pressable>
             <Pressable
               onPress={() => handleModeChange("text")}
-              style={[styles.segmentBtn, mode === "text" && styles.segmentBtnActive]}
+              style={[
+                styles.segmentBtn,
+                styles.segmentBtnDivider,
+                mode === "text" && styles.segmentBtnActive,
+              ]}
             >
               <Text
                 style={[
@@ -490,7 +512,7 @@ export function UrlProcessor() {
                 ? "Paste any text containing links…"
                 : "https://example.com/?utm_source=newsletter\nhttps://other.example/?ref=x"
             }
-            placeholderTextColor="rgba(148, 163, 184, 0.6)"
+            placeholderTextColor="rgba(241, 245, 249, 0.43)"
             style={[styles.textInput, focused && styles.textInputFocused]}
           />
           {input.length > 0 && (
@@ -544,7 +566,7 @@ export function UrlProcessor() {
       {hasResults && (
         <View style={styles.card}>
           <View style={styles.resultHeaderRow}>
-            <Text style={styles.sectionLabel}>
+            <Text style={styles.sectionTitle}>
               {mode === "text"
                 ? "Cleaned text"
                 : lastCleanCount > 1
@@ -597,13 +619,15 @@ export function UrlProcessor() {
         <View style={styles.card}>
           <View style={styles.resultHeaderRow}>
             <View style={styles.resultTitleGroup}>
-              <Text style={styles.sectionLabel}>Alternative Frontend</Text>
+              <Text style={styles.sectionTitle}>Alternative Frontend</Text>
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{altFrontend.service}</Text>
               </View>
               {altFrontend.isCustomOverride && (
-                <View style={styles.badgeCustom}>
-                  <Text style={styles.badgeText}>Custom</Text>
+                <View style={[styles.badge, styles.badgeMuted]}>
+                  <Text style={[styles.badgeText, styles.badgeMutedText]}>
+                    Custom
+                  </Text>
                 </View>
               )}
             </View>
@@ -639,9 +663,35 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg.secondary,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 16,
     padding: 20,
     gap: 14,
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 4,
+  },
+  corner: {
+    position: "absolute",
+    width: 12,
+    height: 12,
+    borderColor: colors.border.active,
+    opacity: 0.5,
+  },
+  cornerTopLeft: {
+    top: -1,
+    left: -1,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+  },
+  cornerBottomRight: {
+    bottom: -1,
+    right: -1,
+    borderBottomWidth: 1,
+    borderRightWidth: 1,
+  },
+  cornerActive: {
+    opacity: 1,
   },
   cardHeaderRow: {
     flexDirection: "row",
@@ -649,34 +699,46 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 12,
   },
-  sectionLabel: {
-    fontSize: 14,
-    fontWeight: "500",
-    color: colors.text.label,
+  label: {
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.muted,
+  },
+  sectionTitle: {
+    fontFamily: monoFontFamily,
+    fontSize: 13,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.primary,
   },
   segmented: {
     flexDirection: "row",
-    backgroundColor: colors.bg.subtle,
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 8,
-    padding: 2,
   },
   segmentBtn: {
     paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 6,
+    paddingVertical: 7,
+  },
+  segmentBtnDivider: {
+    borderLeftWidth: 1,
+    borderLeftColor: colors.border.default,
   },
   segmentBtnActive: {
     backgroundColor: colors.accent.tintStrong,
   },
   segmentText: {
-    fontSize: 12,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
     color: colors.text.muted,
   },
   segmentTextActive: {
-    color: colors.accent.soft,
+    color: colors.accent.light,
   },
   inputWrap: {
     position: "relative",
@@ -684,24 +746,25 @@ const styles = StyleSheet.create({
   textInput: {
     minHeight: 120,
     maxHeight: 240,
-    backgroundColor: colors.bg.secondary,
+    backgroundColor: colors.bg.input,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 12,
+    borderRadius: 0,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 14,
     paddingRight: 36,
     color: colors.text.primary,
-    fontSize: 14,
+    fontFamily: monoFontFamily,
+    fontSize: 13,
     lineHeight: 20,
   },
   textInputFocused: {
-    borderColor: colors.accent.primary,
+    borderColor: colors.border.active,
   },
   clearInputBtn: {
     position: "absolute",
-    top: 12,
-    right: 12,
+    top: 14,
+    right: 14,
   },
   primaryActions: {
     flexDirection: "row",
@@ -713,42 +776,49 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: colors.accent.primary,
-    borderRadius: 10,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    backgroundColor: colors.accent.hover,
+    borderWidth: 1,
+    borderColor: colors.accent.hover,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   btnPrimaryPressed: {
-    backgroundColor: colors.accent.hover,
+    backgroundColor: colors.accent.pressed,
+    borderColor: colors.accent.pressed,
+    transform: [{ scale: 0.98 }],
   },
   btnPrimaryText: {
     color: colors.text.white,
-    fontSize: 14,
-    fontWeight: "500",
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
   },
   btnSecondary: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "transparent",
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
   },
   btnSecondaryPressed: {
     backgroundColor: colors.bg.subtle,
-    borderColor: colors.border.strong,
+    borderColor: colors.border.accentHover,
+    transform: [{ scale: 0.98 }],
   },
   btnSecondaryText: {
-    color: colors.text.primary,
-    fontSize: 14,
-    fontWeight: "500",
+    color: colors.text.label,
+    fontFamily: monoFontFamily,
+    fontSize: 11,
+    letterSpacing: 2,
+    textTransform: "uppercase",
   },
   btnDisabled: {
-    opacity: 0.5,
+    opacity: 0.45,
   },
   resultHeaderRow: {
     flexDirection: "row",
@@ -764,25 +834,25 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   badge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     backgroundColor: colors.accent.tint,
     borderWidth: 1,
     borderColor: colors.border.accentBadge,
   },
-  badgeCustom: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 20,
-    backgroundColor: colors.accent.tint,
-    borderWidth: 1,
-    borderColor: colors.border.accentBadge,
+  badgeMuted: {
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
+    borderColor: colors.border.default,
   },
   badgeText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: colors.accent.light,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 1,
+    textTransform: "uppercase",
+    color: colors.accent.soft,
+  },
+  badgeMutedText: {
+    color: colors.text.muted,
   },
   actionRow: {
     flexDirection: "row",
@@ -795,49 +865,51 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 10,
     borderWidth: 1,
     borderColor: colors.border.default,
-    backgroundColor: "transparent",
+    backgroundColor: "rgba(255, 255, 255, 0.02)",
   },
   btnSmallText: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: colors.text.primary,
+    fontFamily: monoFontFamily,
+    fontSize: 10,
+    letterSpacing: 2,
+    textTransform: "uppercase",
+    color: colors.text.label,
   },
   codeBlock: {
     backgroundColor: colors.bg.code,
     borderWidth: 1,
     borderColor: colors.border.default,
-    borderRadius: 10,
+    borderLeftWidth: 2,
+    borderLeftColor: colors.accent.primary,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
   codeText: {
     fontFamily: monoFontFamily,
     fontSize: 13,
-    lineHeight: 19,
-    color: colors.text.muted,
+    lineHeight: 22,
+    color: colors.text.label,
   },
   failureList: {
     gap: 8,
   },
   failureItem: {
-    borderRadius: 8,
     borderWidth: 1,
     borderColor: colors.border.danger,
     backgroundColor: colors.status.errorBg,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 12,
     gap: 4,
   },
   failureUrl: {
     fontFamily: monoFontFamily,
     fontSize: 12,
-    color: colors.status.errorText,
+    color: colors.status.error,
   },
   failureError: {
-    fontSize: 12,
+    fontFamily: monoFontFamily,
+    fontSize: 11,
     color: colors.status.errorMuted,
   },
 });
